@@ -99,3 +99,5 @@ const adapter: LabAdapter<AccessState, AccessAction> = {
 export function createNetworkCliPrototypeRegistry() {
   return createLabRegistry([defineLabScenario(lab, adapter)]);
 }
+
+export { createNetworkCliTrunkRegistry, NETWORK_CLI_TRUNK_REF } from './trunk.ts';
