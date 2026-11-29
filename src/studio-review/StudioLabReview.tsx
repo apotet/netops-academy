@@ -6,6 +6,7 @@ import {
   LINUX_LAB_TRAVERSAL_ENTRIES, LINUX_LAB_TRAVERSAL_REF, NETWORK_CLI_TRUNK_REF, getCodeInventoryFixture, getCodeLabPrototypeFixture, readPacketLabFilteredTrace, readPacketLabObservation,
 } from '../laboratories/engines/index.ts';
 import { builderChoices, isBuilderScenario, staticChoices } from './fixture-actions.ts';
+import { NetworkCliTerminal } from './NetworkCliTerminal.tsx';
 import './studio-lab-review.css';
 
 const REVIEW_KEY = 'academy-lab-review';
@@ -194,7 +195,13 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
           <li key={row.id}><code>{row.name}: enabled={JSON.stringify(row.enabled)}</code> → {row.expected ?? 'не включать в список'}</li>)}</ul>
       </>}
       {scenario.id === PACKET_LAB_PROTOTYPE_REF.id && <PacketTrace key={snapshot.resetIndex} topology={scenario.topology} />}
-      {scenario.id === NETWORK_CLI_TRUNK_REF.id && <TrunkReport snapshot={snapshot} />}
+      {scenario.id === NETWORK_CLI_TRUNK_REF.id && <>
+        <TrunkReport snapshot={snapshot} />
+        {opened.current?.mode === 'static' && <NetworkCliTerminal key={snapshot.resetIndex}
+          session={opened.current.session} onCommand={() => {
+            if (opened.current) read(opened.current);
+          }} />}
+      </>}
       {scenario.id === LINUX_LAB_TRAVERSAL_REF.id && <>
         <p>Пользователь знает имя файла, но открыть его не может. Определи, на каком участке пути не хватает разрешения.</p>
         <ol aria-label="Учебный путь и эффективные права">{LINUX_LAB_TRAVERSAL_ENTRIES.map(entry =>
@@ -217,7 +224,7 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
       <div className="lab-actions">
         {builder ? builderChoices.map(([label, action]) => <button key={action} type="button" className="btn-quiet btn-sm"
           disabled={busy} onClick={() => edit(action)}>{label}</button>) :
-          (staticChoices[scenario.id] ?? []).map(choice => <button key={choice.label} type="button" className="btn-quiet btn-sm"
+          (scenario.id === NETWORK_CLI_TRUNK_REF.id ? [] : staticChoices[scenario.id] ?? []).map(choice => <button key={choice.label} type="button" className="btn-quiet btn-sm"
             onClick={() => runStatic(choice.action)}>{choice.label}</button>)}
       </div>
       <div className="lab-actions">
