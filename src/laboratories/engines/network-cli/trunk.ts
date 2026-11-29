@@ -1,5 +1,5 @@
 import {
-  createLabRegistry, defineLabScenario, type LabAdapter, type LabScenario, type LabState,
+  createLabRegistry, defineLabScenario, type LabAdapter, type LabScenario, type LabSnapshot, type LabState,
 } from '../../core/index.ts';
 
 const switchIds = ['switch-west', 'switch-east'] as const;
@@ -100,4 +100,12 @@ const adapter: LabAdapter<TrunkState, TrunkAction> = {
 /** A fixed two-switch VLAN plan, not a terminal, packet simulator or reachability check. */
 export function createNetworkCliTrunkRegistry() {
   return createLabRegistry([defineLabScenario(lab, adapter)]);
+}
+
+/** The terminal reads the same checked fixture state, not a duplicate set of port bindings. */
+export function readNetworkCliTrunkState(snapshot: LabSnapshot) {
+  if (snapshot.scenarioRef.id !== lab.id || snapshot.scenarioRef.revision !== lab.revision ||
+      snapshot.adapterRef.id !== adapter.info.id || snapshot.adapterRef.revision !== adapter.info.revision ||
+      snapshot.topologyRef.id !== lab.topology.id || snapshot.topologyRef.revision !== lab.topology.revision) return;
+  return adapter.decodeState(snapshot.state, lab);
 }

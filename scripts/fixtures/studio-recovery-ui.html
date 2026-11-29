@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Studio · проверка резервной копии</title>
+</head>
+<body>
+  <main class="practice-shell" data-recovery-ui>
+    <header class="practice-header">
+      <div>
+        <p class="editorial-kicker">Изолированная операторская проверка</p>
+        <h1>Проверка резервной копии Studio</h1>
+        <p>Копию можно поместить только в карантин нового локального профиля. Действующий прогресс, старые результаты и зачёт не меняются.</p>
+      </div>
+    </header>
+    <p id="recovery-status" role="status" aria-live="polite">Операторская проверка недоступна до запуска локальной страницы.</p>
+    <form id="recovery-form" autocomplete="off" hidden>
+      <fieldset>
+        <legend>1. Данные доверенного источника</legend>
+        <p>Сначала скачайте штатный архив в исходном Studio. Область, ревизию и SHA‑256 запишите отдельно из доверенного источника; не принимайте их из проверяемого файла.</p>
+        <label>Область журнала (scope) <input name="scope" type="text" spellcheck="false" maxlength="2048"></label>
+        <label>Ревизия журнала (versionKey) <input name="versionKey" type="text" spellcheck="false" maxlength="4096"></label>
+        <label>Доверенный SHA‑256 <input name="expectedSha256" type="text" spellcheck="false" maxlength="64"></label>
+        <label>ID карантина <input name="quarantineId" type="text" spellcheck="false" maxlength="80"></label>
+        <label>Код отдельного профиля <input name="profileToken" type="text" spellcheck="false" maxlength="36"></label>
+        <button type="button" class="btn-quiet btn-sm" id="recovery-plan-id">Создать ID и код для нового профиля</button>
+        <p>Сохраните эти данные отдельно. После обновления они понадобятся, чтобы проверить карантин без записи.</p>
+        <label>Полученный архив JSON <input id="recovery-source" type="file" accept=".json,application/json"></label>
+        <div class="lab-actions">
+          <button type="button" class="btn-primary btn-sm" id="recovery-preflight">Проверить без записи</button>
+          <button type="button" class="btn-quiet btn-sm" id="recovery-inspect">Проверить сохранённый карантин</button>
+        </div>
+      </fieldset>
+      <fieldset id="recovery-backup-step" disabled>
+        <legend>2. Сохраните копию до записи</legend>
+        <button type="button" class="btn-quiet btn-sm" id="recovery-export">Скачать проверенную копию</button>
+        <label>Откройте скачанную копию для сверки <input id="recovery-backup" type="file" accept=".json,application/json" disabled></label>
+      </fieldset>
+      <fieldset id="recovery-confirm-step" disabled>
+        <legend>3. Подтвердите помещение в карантин</legend>
+        <label class="recovery-consent"><input id="recovery-consent" type="checkbox">
+          Я открыл новый отдельный профиль, сохранил копию и понимаю: архив не станет действующим прогрессом.
+        </label>
+        <button type="button" class="btn-primary btn-sm" id="recovery-confirm" disabled>Поместить копию в карантин</button>
+      </fieldset>
+    </form>
+  </main>
+  <script type="module" src="../../src/studio-recovery/mount.ts"></script>
+</body>
+</html>

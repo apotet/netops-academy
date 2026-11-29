@@ -1,22 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { StudioLabReviewProps } from './props.ts';
-import { LAB_KINDS, type LabKind, type LabObservation, type LabScenario, type LabSnapshot } from '../laboratories/core/index.ts';
+import { type LabObservation, type LabScenario, type LabSnapshot } from '../laboratories/core/index.ts';
 import {
   CLOUD_LAB_ACCESS_FLOWS, CLOUD_LAB_ACCESS_REF, CODE_LAB_INVENTORY_REF, CODE_LAB_PROTOTYPE_REF, PACKET_LAB_PROTOTYPE_REF, createAcademyPrototypeLabRegistry,
   LINUX_LAB_TRAVERSAL_ENTRIES, LINUX_LAB_TRAVERSAL_REF, NETWORK_CLI_TRUNK_REF, getCodeInventoryFixture, getCodeLabPrototypeFixture, readPacketLabFilteredTrace, readPacketLabObservation,
 } from '../laboratories/engines/index.ts';
+import { createStudioPracticeJournal } from '../engine/studio-practice-journal.ts';
+import { ACADEMY_LAB_GUIDE } from '../laboratories/engines/catalog.ts';
 import { builderChoices, isBuilderScenario, staticChoices } from './fixture-actions.ts';
+import { LinuxLabConsole } from './LinuxLabConsole.tsx';
+import { LINUX_LAB_REPORT_CONSOLE_REF, runLinuxLabCommand } from '../laboratories/engines/linux-lab/filesystem.ts';
+import { NetworkCliTerminal } from './NetworkCliTerminal.tsx';
 import './studio-lab-review.css';
 
 const REVIEW_KEY = 'academy-lab-review';
-const labGuide = {
-  'network-cli': { name: 'Network CLI', goal: 'Настроить access VLAN и найти несовпадение на концах trunk.' },
-  'linux-lab': { name: 'Linux Lab', goal: 'Сопоставить IP и префикс; подобрать права на учебный файл.' },
-  'packet-lab': { name: 'Packet Lab', goal: 'По заголовкам одного кадра отличить MAC следующего узла от IP получателя.' },
-  'network-builder': { name: 'Network Builder', goal: 'Собрать схему из двух хостов и проверить, какие порты соединены.' },
-  'code-lab': { name: 'Code Lab', goal: 'Выбрать правило по примерам входных данных и результата, ничего не исполняя.' },
-  'cloud-lab': { name: 'Cloud Lab', goal: 'Разместить вымышленные ресурсы по назначению в разных сегментах.' },
-} satisfies Record<LabKind, { readonly name: string; readonly goal: string }>;
 type Registry = ReturnType<typeof createAcademyPrototypeLabRegistry>;
 type Open = ReturnType<Registry['open']>;
 const ref = ({ id, revision }: Pick<LabScenario, 'id' | 'revision'>) => ({ id, revision });
@@ -81,6 +78,13 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
   readonly navigationSpec: StudioLabReviewProps['navigationSpec'];
 }) {
   const [registry] = useState(createAcademyPrototypeLabRegistry);
+  const [practiceJournal] = useState(() => createStudioPracticeJournal({
+    get length() { return window.localStorage.length; },
+    key: i => window.localStorage.key(i),
+    getItem: key => window.localStorage.getItem(key),
+    setItem: (key, value) => window.localStorage.setItem(key, value),
+  }, registry.inspectPractice));
+  const confirmedReceipt = useRef(false);
   const opened = useRef<Open | undefined>(undefined);
   const mounted = useRef(true);
   const attempt = useRef<string | undefined>(undefined);
@@ -100,7 +104,20 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
   }, []);
   const read = (current: Open) => {
     setSnapshot(current.session.snapshot());
-    setObservation(current.session.check());
+    const result = current.session.check();
+    setObservation(result);
+    return result;
+  };
+  const withReceiptNotice = (current: Open, notice: string, passed: boolean) => {
+    if (!passed) return notice;
+    const saved = practiceJournal.record(current);
+    if (!saved.ok) {
+      // A failed confirmation may have followed a write; require a durable reset.
+      confirmedReceipt.current ||= saved.reason === 'unconfirmed';
+      return notice + ' Локальная запись не подтверждена.';
+    }
+    confirmedReceipt.current = true;
+    return notice + ' Учебный результат записан локально, без зачёта.';
   };
   const acquire = () => {
     const descriptor = registry.list().find(({ scenario: candidate }) => selector(candidate) === selector(scenario));
@@ -113,11 +130,12 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
     const previous = opened.current;
     opened.current = current;
     previous?.session.close();
-    read(current);
+    return read(current);
   };
   const start = () => {
     try {
       attempt.current = 'review-' + crypto.randomUUID();
+      confirmedReceipt.current = false;
       acquire();
       setNotice('Попытка запущена в памяти этой вкладки.');
     } catch { setNotice('Не удалось запустить эту ревизию сценария.'); }
@@ -126,6 +144,11 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
     const current = opened.current;
     if (!current) return;
     try {
+      const cleared = practiceJournal.reset(current);
+      if (!cleared.ok && confirmedReceipt.current) {
+        setNotice('Сброс не выполнен: локальный журнал не подтвердил отзыв результата.');
+        return;
+      }
       if (current.mode === 'static') current.session.reset();
       else {
         const result = current.session.resetTopology();
@@ -133,8 +156,10 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
         if (result.ok) acquire();
       }
       if (opened.current) read(opened.current);
+      confirmedReceipt.current = false;
       setExtra(undefined);
-      setNotice('Сценарий сброшен. Прогресс уроков не изменён.');
+      setNotice('Сценарий сброшен. Прогресс уроков не изменён.' +
+        (!cleared.ok ? ' Локальный журнал недоступен.' : ''));
     } catch { setNotice('Сброс не выполнен: ревизия уже изменилась.'); }
   };
   const runStatic = (makeAction: (current: LabSnapshot) => Readonly<Record<string, unknown>>) => {
@@ -143,12 +168,25 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
     try {
       const action = makeAction(current.session.snapshot());
       current.session.dispatch(action);
-      read(current);
+      const { passed } = read(current);
       if (scenario.id === PACKET_LAB_PROTOTYPE_REF.id && action.type === 'show') {
         setExtra(readPacketLabObservation(scenario.topology, action.packetId, action.step, action.port));
       }
-      setNotice('Состояние сценария обновлено.');
+      setNotice(withReceiptNotice(current, 'Состояние сценария обновлено.', passed));
     } catch { setNotice('Действие не принято. Состояние не изменилось.'); }
+  };
+  const runLinux = (line: string) => {
+    const current = opened.current;
+    if (!current || current.mode !== 'static' || scenario.id !== LINUX_LAB_REPORT_CONSOLE_REF.id) return;
+    try {
+      const before = current.session.snapshot().state.readConfirmed;
+      const result = runLinuxLabCommand(current.session, line);
+      const { passed } = read(current);
+      if (result.status === 0 && before !== true && passed) {
+        setNotice(withReceiptNotice(current, 'Чтение учебного отчёта подтверждено.', true));
+      }
+      return result;
+    } catch { setNotice('Учебный терминал недоступен для этой попытки.'); }
   };
   const edit = (action: typeof builderChoices[number][1]) => {
     const current = opened.current;
@@ -156,8 +194,9 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
     try {
       const result = current.session.edit(action);
       if (!result.ok) { setNotice('Соединение не принято: ' + result.reason); return; }
-      acquire();
-      setNotice('Схема обновлена до ревизии ' + result.revision.revision + '.');
+      const { passed } = acquire();
+      if (opened.current) setNotice(withReceiptNotice(opened.current,
+        'Схема обновлена до ревизии ' + result.revision.revision + '.', passed));
     } catch { setNotice('Не удалось открыть текущую ревизию схемы.'); }
   };
   const observe = async (cancel: boolean) => {
@@ -180,9 +219,9 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
   const builder = isBuilderScenario(scenario.id);
   return <>
     <div className="studio-review-task">
-      <p className="mono-meta">{labGuide[scenario.kind].name}</p>
+      <p className="mono-meta">{ACADEMY_LAB_GUIDE[scenario.kind].name}</p>
       <h3>{scenario.title}</h3>
-      <p>{labGuide[scenario.kind].goal}</p>
+      <p>{ACADEMY_LAB_GUIDE[scenario.kind].goal}</p>
     </div>
     <p className="mono-meta">Сценарий r{scenario.revision} · топология r{snapshot?.topologyRef.revision ?? scenario.topology.revision}</p>
     {!snapshot ? <button type="button" className="btn-primary" onClick={start}>Запустить сценарий</button> : <>
@@ -194,7 +233,17 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
           <li key={row.id}><code>{row.name}: enabled={JSON.stringify(row.enabled)}</code> → {row.expected ?? 'не включать в список'}</li>)}</ul>
       </>}
       {scenario.id === PACKET_LAB_PROTOTYPE_REF.id && <PacketTrace key={snapshot.resetIndex} topology={scenario.topology} />}
-      {scenario.id === NETWORK_CLI_TRUNK_REF.id && <TrunkReport snapshot={snapshot} />}
+      {scenario.id === NETWORK_CLI_TRUNK_REF.id && <>
+        <TrunkReport snapshot={snapshot} />
+        {opened.current?.mode === 'static' && <NetworkCliTerminal key={snapshot.resetIndex}
+          session={opened.current.session} onCommand={() => {
+            if (!opened.current) return;
+            const { passed } = read(opened.current);
+            setNotice(withReceiptNotice(opened.current, 'Настройка стенда обновлена.', passed));
+          }} />}
+      </>}
+      {scenario.id === LINUX_LAB_REPORT_CONSOLE_REF.id && typeof snapshot.state.cwd === 'string' &&
+        <LinuxLabConsole key={snapshot.attemptId + ':' + snapshot.resetIndex} cwd={snapshot.state.cwd} run={runLinux} />}
       {scenario.id === LINUX_LAB_TRAVERSAL_REF.id && <>
         <p>Пользователь знает имя файла, но открыть его не может. Определи, на каком участке пути не хватает разрешения.</p>
         <ol aria-label="Учебный путь и эффективные права">{LINUX_LAB_TRAVERSAL_ENTRIES.map(entry =>
@@ -217,7 +266,7 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
       <div className="lab-actions">
         {builder ? builderChoices.map(([label, action]) => <button key={action} type="button" className="btn-quiet btn-sm"
           disabled={busy} onClick={() => edit(action)}>{label}</button>) :
-          (staticChoices[scenario.id] ?? []).map(choice => <button key={choice.label} type="button" className="btn-quiet btn-sm"
+          (scenario.id === NETWORK_CLI_TRUNK_REF.id ? [] : staticChoices[scenario.id] ?? []).map(choice => <button key={choice.label} type="button" className="btn-quiet btn-sm"
             onClick={() => runStatic(choice.action)}>{choice.label}</button>)}
       </div>
       <div className="lab-actions">
@@ -241,7 +290,8 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
 
 export function StudioLabReviewSlot(props: StudioLabReviewProps) {
   const { search, surface, practiceHref, returnHref, navigateExact } = props;
-  const [available] = useState(() => createAcademyPrototypeLabRegistry().list().map(({ scenario }) => scenario));
+  const [catalog] = useState(() => createAcademyPrototypeLabRegistry().catalog());
+  const available = catalog.flatMap(lab => lab.scenarios);
   const params = new URLSearchParams(search);
   const pins = params.getAll(REVIEW_KEY);
   const originValid = !params.has('academy-return') || Boolean(props.origin && returnHref);
@@ -253,8 +303,8 @@ export function StudioLabReviewSlot(props: StudioLabReviewProps) {
       <div>
         <p className="editorial-kicker">Тестовый прототип · не основной сайт</p>
         <h2 id="studio-lab-review-title">Проверка лабораторий Studio</h2>
-        <p className="studio-review-summary">Лаборатории: {LAB_KINDS.length} · Сценарии: {available.length}.</p>
-        <p>Только учебная симуляция. После обновления нужен новый запуск. Результаты не попадают в прогресс и архив.</p>
+        <p className="studio-review-summary">Лаборатории: {catalog.length} · Сценарии: {available.length}.</p>
+        <p>Только учебная симуляция. После обновления нужен новый запуск. Успешный результат может остаться в локальном журнале практики, но не попадает в прогресс и архив.</p>
       </div>
     </header>
     {pins.length > 0 && surface === 'practice' ? <>
@@ -264,14 +314,12 @@ export function StudioLabReviewSlot(props: StudioLabReviewProps) {
       {selected ? <ReviewRun key={search} scenario={selected} origin={props.origin} navigationSpec={props.navigationSpec} /> :
         <p role="alert">Эта версия сценария недоступна или ссылка возврата устарела. Ничего не запущено.</p>}
     </> : <ul className="studio-review-catalog" aria-label="Список лабораторий">
-      {LAB_KINDS.map(kind => {
-        const guide = labGuide[kind];
-        const scenarios = available.filter(scenario => scenario.kind === kind);
+      {catalog.map(({ kind, name, goal, scenarios }) => {
         return <li key={kind}>
           <article className="studio-review-lab" aria-labelledby={'studio-review-' + kind}>
-            <h3 id={'studio-review-' + kind}>{guide.name}</h3>
-            <p>{guide.goal}</p>
-            <ul className="studio-review-scenarios" aria-label={'Сценарии ' + guide.name}>
+            <h3 id={'studio-review-' + kind}>{name}</h3>
+            <p>{goal}</p>
+            <ul className="studio-review-scenarios" aria-label={'Сценарии ' + name}>
               {scenarios.map(scenario => <li key={pin(scenario)}>
                 <button type="button" className="btn-quiet" disabled={!practiceHref} onClick={() => showScenario(scenario)}>
                   {scenario.title}
