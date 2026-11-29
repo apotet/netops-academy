@@ -26,11 +26,11 @@ function noCredit(observation) {
   assert.equal('confirmedSkillIds' in observation, false);
 }
 
-test('opt-in registry lists six lanes with eight unique fixtures without exposing a writer or enabling them', () => {
+test('opt-in registry lists six lanes with eleven unique fixtures without exposing a writer or enabling them', () => {
   const registry = createAcademyPrototypeLabRegistry();
   const fixtures = registry.list();
   assert.deepEqual(new Set(fixtures.map(({ scenario }) => scenario.kind)), new Set(LAB_KINDS));
-  assert.equal(fixtures.length, 8);
+  assert.equal(fixtures.length, 11);
   assert.equal(new Set(fixtures.map(({ scenario }) => scenario.id + '@' + scenario.revision)).size, fixtures.length);
   assert.deepEqual(EMPTY_CATALOG.practices, []);
   assert.deepEqual(Object.keys(registry.builderView), ['currentRef', 'snapshot', 'subscribe']);

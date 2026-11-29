@@ -1,15 +1,18 @@
 import { sameRef, type ContractRef } from '../../contracts/index.ts';
 import { validLabRef, type LabLaunch } from '../core/index.ts';
-import { createCloudLabPrototypeRegistry } from './cloud-lab/index.ts';
+import { createCloudLabAccessRegistry, createCloudLabPrototypeRegistry } from './cloud-lab/index.ts';
 import { createCodeLabPrototypeRegistry } from './code-lab/index.ts';
+import { createCodeInventoryRegistry } from './code-lab/inventory.ts';
 import { createLinuxLabPermissionsRegistry, createLinuxLabPrototypeRegistry } from './linux-lab/index.ts';
+import { createLinuxLabTraversalRegistry } from './linux-lab/traversal.ts';
 import { createNetworkBuilderPrototypeRegistry } from './network-builder/index.ts';
 import { createNetworkCliPrototypeRegistry, createNetworkCliTrunkRegistry } from './network-cli/index.ts';
 import { createPacketLabPrototypeRegistry } from './packet-lab/index.ts';
 
 export {
-  CLOUD_LAB_PROTOTYPE_REF, createCloudLabPrototypeRegistry,
+  CLOUD_LAB_ACCESS_FLOWS, CLOUD_LAB_ACCESS_REF, CLOUD_LAB_PROTOTYPE_REF, createCloudLabAccessRegistry, createCloudLabPrototypeRegistry,
 } from './cloud-lab/index.ts';
+export { CODE_LAB_INVENTORY_REF, createCodeInventoryRegistry, getCodeInventoryFixture } from './code-lab/inventory.ts';
 export {
   CODE_LAB_PROTOTYPE_REF, createCodeLabPrototypeRegistry, getCodeLabPrototypeFixture,
 } from './code-lab/index.ts';
@@ -17,6 +20,7 @@ export {
   LINUX_LAB_PERMISSIONS_REF, LINUX_LAB_PROTOTYPE_REF,
   createLinuxLabPermissionsRegistry, createLinuxLabPrototypeRegistry,
 } from './linux-lab/index.ts';
+export { LINUX_LAB_TRAVERSAL_ENTRIES, LINUX_LAB_TRAVERSAL_REF, createLinuxLabTraversalRegistry } from './linux-lab/traversal.ts';
 export {
   NETWORK_BUILDER_PROTOTYPE_REF, createNetworkBuilderPrototypeRegistry,
 } from './network-builder/index.ts';
@@ -25,7 +29,7 @@ export {
   createNetworkCliPrototypeRegistry, createNetworkCliTrunkRegistry,
 } from './network-cli/index.ts';
 export {
-  PACKET_LAB_PROTOTYPE_REF, createPacketLabPrototypeRegistry, readPacketLabObservation,
+  PACKET_LAB_PROTOTYPE_REF, createPacketLabPrototypeRegistry, readPacketLabFilteredTrace, readPacketLabObservation,
 } from './packet-lab/index.ts';
 
 export interface PrototypeLabLaunch extends LabLaunch {
@@ -36,8 +40,9 @@ export interface PrototypeLabLaunch extends LabLaunch {
 export function createAcademyPrototypeLabRegistry() {
   const staticLanes = [
     createNetworkCliPrototypeRegistry(), createNetworkCliTrunkRegistry(),
-    createLinuxLabPrototypeRegistry(), createLinuxLabPermissionsRegistry(),
-    createPacketLabPrototypeRegistry(), createCodeLabPrototypeRegistry(), createCloudLabPrototypeRegistry(),
+    createLinuxLabPrototypeRegistry(), createLinuxLabPermissionsRegistry(), createLinuxLabTraversalRegistry(),
+    createPacketLabPrototypeRegistry(), createCodeLabPrototypeRegistry(), createCodeInventoryRegistry(),
+    createCloudLabPrototypeRegistry(), createCloudLabAccessRegistry(),
   ];
   const builder = createNetworkBuilderPrototypeRegistry();
   // A registry instance owns a disposable Builder graph. Every list reads the current revision;

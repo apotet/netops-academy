@@ -118,3 +118,8 @@ export function createCloudLabPrototypeRegistry() {
     },
   };
 }
+
+export {
+  CLOUD_LAB_ACCESS_FLOWS, CLOUD_LAB_ACCESS_REF, createCloudLabAccessRegistry,
+  type CloudLabAccessAction, type CloudLabAccessDecision, type CloudLabAccessFlowId,
+} from './access.ts';

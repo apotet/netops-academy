@@ -1,5 +1,5 @@
 import {
-  CLOUD_LAB_PROTOTYPE_REF, CODE_LAB_PROTOTYPE_REF, LINUX_LAB_PERMISSIONS_REF,
+  CLOUD_LAB_PROTOTYPE_REF, CODE_LAB_INVENTORY_REF, CODE_LAB_PROTOTYPE_REF, getCodeInventoryFixture, LINUX_LAB_PERMISSIONS_REF, LINUX_LAB_TRAVERSAL_ENTRIES, LINUX_LAB_TRAVERSAL_REF,
   LINUX_LAB_PROTOTYPE_REF, NETWORK_BUILDER_PROTOTYPE_REF, NETWORK_CLI_PROTOTYPE_REF,
   NETWORK_CLI_TRUNK_REF, PACKET_LAB_PROTOTYPE_REF,
 } from '../laboratories/engines/index.ts';
@@ -50,6 +50,8 @@ export const staticChoices: Readonly<Record<string, readonly StaticChoice[]>> = 
     choice('Группа review', { type: 'set-group', fileId: 'practice-note', group: 'review' }),
     choice('Группа training', { type: 'set-group', fileId: 'practice-note', group: 'training' }),
   ],
+  [LINUX_LAB_TRAVERSAL_REF.id]: LINUX_LAB_TRAVERSAL_ENTRIES.map(entry =>
+    choice('Проверить: ' + entry.label, { type: 'identify-blocker', entryId: entry.id })),
   [PACKET_LAB_PROTOTYPE_REF.id]: [
     packetShow('Кадр у отправителя', 'one-send', 'fixture-host', 'fixture-nic'),
     packetShow('Кадр на входе', 'two-receive', 'fixture-router', 'fixture-ingress'),
@@ -63,6 +65,8 @@ export const staticChoices: Readonly<Record<string, readonly StaticChoice[]>> = 
     choice('Убрать крайние пробелы', { type: 'select-rule', ruleId: 'trimmed-length' }),
     choice('Убрать все пробелы', { type: 'select-rule', ruleId: 'ignore-spaces' }),
   ],
+  [CODE_LAB_INVENTORY_REF.id]: getCodeInventoryFixture().rules.map(rule =>
+    choice(rule.label, { type: 'select-inventory-rule', ruleId: rule.id })),
   [CLOUD_LAB_PROTOTYPE_REF.id]: [
     cloudPlace('Сервис → сегмент приложения', 'application-service', 'application-segment'),
     cloudPlace('Сервис → сегмент диагностики', 'application-service', 'diagnostics-segment'),

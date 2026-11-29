@@ -61,6 +61,51 @@ export function readPacketLabObservation(topology: LabTopology, packet: unknown,
   return structuredClone({ packetId: FRAME, step, ...entry, ...HEADERS });
 }
 
+/** Only named observation points and exact addresses from this exercise are selectable. */
+export type PacketLabTraceFilter =
+  | { readonly kind: 'observation-point'; readonly value: 'sender-nic' | 'gateway-ingress' }
+  | { readonly kind: 'ethernet-destination'; readonly value: 'sender-mac' | 'gateway-mac' }
+  | { readonly kind: 'ipv4-destination'; readonly value: 'sender-ipv4' | 'receiver-ipv4' };
+
+function validTraceFilter(input: unknown): input is PacketLabTraceFilter {
+  if (!isRecord(input) ||
+      (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null) ||
+      Reflect.ownKeys(input).length !== 2 ||
+      !['kind', 'value'].every(k => {
+        const descriptor = Object.getOwnPropertyDescriptor(input, k);
+        return descriptor !== undefined && 'value' in descriptor;
+      })) return false;
+  switch (input.kind) {
+    case 'observation-point': return input.value === 'sender-nic' || input.value === 'gateway-ingress';
+    case 'ethernet-destination': return input.value === 'sender-mac' || input.value === 'gateway-mac';
+    case 'ipv4-destination': return input.value === 'sender-ipv4' || input.value === 'receiver-ipv4';
+    default: return false;
+  }
+}
+
+/** Read-only display filtering of the same compiled trace. Comparison rows are not additional packets. */
+export function readPacketLabFilteredTrace(topology: LabTopology, filter: PacketLabTraceFilter) {
+  if (!validTraceFilter(filter)) throw new Error('Unsupported fixture trace filter');
+  const observations = Object.keys(STEPS).filter(knownStep)
+    .map(step => readPacketLabObservation(topology, FRAME, step, STEPS[step].endpoint))
+    .sort((a, b) => a.ordinal - b.ordinal);
+  const rows = observations.filter(row => {
+    switch (filter.kind) {
+      case 'observation-point':
+        return matchesEndpoint(row.endpoint, filter.value === 'sender-nic' ? SOURCE : INGRESS);
+      case 'ethernet-destination':
+        return row.ethernet.destination === (filter.value === 'sender-mac' ? HEADERS.ethernet.source : HEADERS.ethernet.destination);
+      case 'ipv4-destination':
+        return row.ipv4.destination === (filter.value === 'sender-ipv4' ? HEADERS.ipv4.source : HEADERS.ipv4.destination);
+    }
+  });
+  return {
+    rows,
+    observationCount: rows.length,
+    packetCount: new Set(rows.map(row => row.packetId)).size,
+  };
+}
+
 type DestinationChoice = 'local-gateway' | 'final-receiver';
 const choice = (input: unknown): input is DestinationChoice => input === 'local-gateway' || input === 'final-receiver';
 interface PacketState extends LabState {
