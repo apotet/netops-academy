@@ -31,6 +31,49 @@ interface Seed {
   readonly evidence: readonly TrailAction[];
 }
 
+interface SeedSource {
+  readonly courseRevision: number;
+  readonly moduleRevision: number;
+  readonly versionKey: string;
+}
+interface SeedCandidate extends Seed {
+  readonly id: string;
+  readonly source: SeedSource;
+}
+interface Origin {
+  readonly seed: Seed;
+  readonly source?: SeedSource;
+  readonly needsImport: boolean;
+}
+
+type ReadingIssue = 'baseline' | 'legacy' | 'journal' | 'ambiguous-baseline' | 'storage';
+export type JournalSave =
+  | (Extract<ModuleSave, { saved: true }> & { readonly effect: 'recorded' | 'no-op' })
+  | Extract<ModuleSave, { saved: false }>;
+
+class ReadIssue extends Error {
+  readonly issue: ReadingIssue;
+  readonly key?: string;
+  constructor(issue: ReadingIssue, key?: string) {
+    super(issue);
+    this.issue = issue;
+    this.key = key;
+  }
+}
+
+const positiveInt = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+const rank = (a: SeedSource, b: SeedSource) => a.courseRevision - b.courseRevision || a.moduleRevision - b.moduleRevision;
+function newer(a: Origin, b: Origin, key: string): Origin {
+  if (!a.source || !b.source) throw new ReadIssue('baseline', key);
+  const order = rank(a.source, b.source);
+  if (order) return order > 0 ? a : b;
+  if (a.source.versionKey !== b.source.versionKey || JSON.stringify(a.seed.evidence) !== JSON.stringify(b.seed.evidence)) {
+    throw new ReadIssue('ambiguous-baseline', key);
+  }
+  // Identical same-source candidates may race, but existing materialized evidence is preferred.
+  return a.needsImport ? b : a;
+}
+
 const idLike = (s: unknown): s is string => typeof s === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(s);
 const eventIdLike = (s: unknown): s is string => typeof s === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(s);
 const validRef = (v: unknown): v is ContractRef => objectRecord(v) && idLike(v.id) &&
@@ -78,7 +121,7 @@ export function createProgressJournal(
   engine: ModuleEngine,
   config: {
     readonly compatibility?: readonly EvidenceCompatibility[];
-    /** Newest first; import only the newest available historical snapshot. */
+    /** Only explicitly admitted historical snapshots are candidates for import. */
     readonly legacy?: readonly HistoricalSnapshot[];
     readonly nextId?: () => string;
   } = {},
@@ -87,55 +130,99 @@ export function createProgressJournal(
   const scope = `netops-academy-journal-v1:${engine.kind}:${engine.course.id}:${engine.module.id}:`;
   const seedKey = scope + 'baseline';
   const eventPrefix = scope + 'e:';
+  const candidatePrefix = scope + 'b:';
   const compatibility = (config.compatibility ?? []).map(({ kind, from, to }) => {
     if (!['lesson', 'practice'].includes(kind) || !validRef(from) || !validRef(to) || from.id !== to.id) {
       throw new Error('Invalid Academy evidence compatibility rule');
     }
     return { kind, from: refOf(from), to: refOf(to) };
   });
+  function sourceOf(prior: ModuleEngine): SeedSource {
+    return { courseRevision: prior.course.revision, moduleRevision: prior.module.revision, versionKey: prior.versionKey };
+  }
+
+  function validSource(value: unknown): value is SeedSource {
+    if (!objectRecord(value) || !positiveInt(value.courseRevision) || !positiveInt(value.moduleRevision) ||
+        typeof value.versionKey !== 'string') return false;
+    const [kind, course, module] = value.versionKey.split('/');
+    return kind === engine.kind && course === `${engine.course.id}.${value.courseRevision}` &&
+      module === `${engine.module.id}.${value.moduleRevision}`;
+  }
+
   const legacy = (config.legacy ?? []).map(record => {
-    const prior = record.engine, codec = record.codec ?? versionedCodec(prior);
+    const prior = record.engine, codec = record.codec ?? versionedCodec(prior), source = sourceOf(prior);
     if (prior.course.id !== engine.course.id || prior.module.id !== engine.module.id ||
-        prior.kind !== engine.kind || codec.versionKey !== prior.versionKey || codec.key.startsWith(scope)) {
+        prior.kind !== engine.kind || codec.versionKey !== prior.versionKey || codec.key.startsWith(scope) || !validSource(source)) {
       throw new Error('Historical snapshot belongs to another Academy module or revision');
     }
-    return { prior, codec };
-  });
+    return { prior, codec, source };
+  }).sort((a, b) => rank(b.source, a.source));
 
   function compatible(kind: 'lesson' | 'practice', from: ContractRef, to: ContractRef) {
     return sameRef(from, to) || compatibility.some(rule => rule.kind === kind && sameRef(rule.from, from) && sameRef(rule.to, to));
   }
 
-  function recoverSeed() {
-    const raw = storage.getItem(seedKey);
-    if (raw !== null) {
+  function decodeSeed(raw: string, key: string): Seed {
+    try {
       const seed: unknown = JSON.parse(raw);
       if (!objectRecord(seed) || seed.schema !== 1 || !Array.isArray(seed.evidence) ||
-          !seed.evidence.every(e => trailAction(e) && !isClear(e))) throw new Error('Unreadable historical seed');
-      return { seed: seed as unknown as Seed, needsImport: false };
-    }
-    for (const { prior, codec } of legacy) {
-      const old = storage.getItem(codec.key);
-      if (old !== null) return { seed: { schema: 1, evidence: snapshotActions(prior, codec.decode(old)) } as Seed, needsImport: true };
-    }
-    return { seed: { schema: 1, evidence: [] } as Seed, needsImport: false };
+          !seed.evidence.every(e => trailAction(e) && !isClear(e))) throw new Error();
+      return seed as unknown as Seed;
+    } catch { throw new ReadIssue('baseline', key); }
   }
 
-  function events(): TrailEvent[] {
+  function recoverSeed(rows: ReadonlyMap<string, string>): Origin {
+    const bare = rows.get(seedKey);
+    const previous = bare === undefined ? undefined : decodeSeed(bare, seedKey);
+    const candidates: [string, Origin][] = [];
+    for (const [key, raw] of rows) {
+      if (!key.startsWith(candidatePrefix)) continue;
+      const candidate = decodeSeed(raw, key) as Partial<SeedCandidate> & Seed;
+      if (!eventIdLike(candidate.id) || candidatePrefix + candidate.id !== key || !validSource(candidate.source)) {
+        throw new ReadIssue('baseline', key);
+      }
+      candidates.push([key, { seed: candidate, source: candidate.source, needsImport: false }]);
+    }
+    let selected: Origin | undefined;
+    // Highest-first enables a valid newer snapshot to supersede lower evidence without mixing flags.
+    candidates.sort((a, b) => rank(b[1].source!, a[1].source!));
+    for (const [key, current] of candidates) selected = selected ? newer(selected, current, key) : current;
+    // If only the original unranked seed exists, honor it as previously committed. Its source cannot be inferred.
+    if (previous && !selected) return { seed: previous, needsImport: false };
+    for (const { prior, codec, source } of legacy) {
+      if (selected?.source && rank(source, selected.source) < 0) break;
+      if (selected?.source?.versionKey === source.versionKey && !selected.needsImport) continue;
+      const old = storage.getItem(codec.key);
+      if (old === null) continue;
+      let seed: Seed;
+      try { seed = { schema: 1, evidence: snapshotActions(prior, codec.decode(old)) }; }
+      catch { throw new ReadIssue('legacy', codec.key); }
+      const pending = { seed, source, needsImport: true };
+      selected = selected ? newer(selected, pending, codec.key) : pending;
+    }
+    return selected ?? { seed: { schema: 1, evidence: [] }, needsImport: false };
+  }
+
+  function scopedKeys(): string[] {
     const keys = new Set<string>();
     for (let i = 0, len = storage.length; i < len; i++) {
       const key = storage.key(i);
-      if (key?.startsWith(eventPrefix)) keys.add(key);
+      if (key?.startsWith(scope)) keys.add(key);
     }
-    const list = [...keys].map(key => {
-      const raw = storage.getItem(key);
-      if (raw === null) throw new Error('Journal changed while reading; retry safely');
-      const e: unknown = JSON.parse(raw);
-      if (!objectRecord(e) || e.schema !== 1 || !eventIdLike(e.id) || eventPrefix + e.id !== key ||
-          typeof e.ordinal !== 'number' || !Number.isSafeInteger(e.ordinal) || e.ordinal <= 0 ||
-          !trailAction(e.action)) throw new Error('Unknown or invalid journal record');
-      return e as unknown as TrailEvent;
-    });
+    return [...keys].sort();
+  }
+
+  function events(rows: ReadonlyMap<string, string>): TrailEvent[] {
+    const list: TrailEvent[] = [];
+    for (const [key, raw] of rows) {
+      if (key === seedKey || key.startsWith(candidatePrefix)) continue;
+      try {
+        const e: unknown = JSON.parse(raw);
+        if (!key.startsWith(eventPrefix) || !objectRecord(e) || e.schema !== 1 || !eventIdLike(e.id) ||
+            eventPrefix + e.id !== key || !positiveInt(e.ordinal) || !trailAction(e.action)) throw new Error();
+        list.push(e as unknown as TrailEvent);
+      } catch { throw new ReadIssue('journal', key); }
+    }
     return list.sort((a, b) => a.ordinal - b.ordinal ||
       Number(isClear(a.action)) - Number(isClear(b.action)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
@@ -173,13 +260,30 @@ export function createProgressJournal(
   }
 
   function read() {
-    const origin = recoverSeed(), list = events();
-    return { origin, list, session: project(origin.seed.evidence, list) };
+    const keys = scopedKeys();
+    const rows = new Map(keys.map(key => {
+      const raw = storage.getItem(key);
+      if (raw === null) throw new ReadIssue('storage', key);
+      return [key, raw] as const;
+    }));
+    const origin = recoverSeed(rows), list = events(rows);
+    const after = scopedKeys();
+    if (keys.length !== after.length || keys.some((key, i) => key !== after[i])) throw new ReadIssue('storage');
+    return { origin, list, rows, session: project(origin.seed.evidence, list) };
   }
 
   function load(): ModuleLoad {
     try { return { available: true, session: read().session }; }
     catch { return { available: false, reason: 'unreadable' }; }
+  }
+
+  /** Read-only diagnosis: distinguish a broken snapshot from storage denial without returning its value. */
+  function diagnose(): { available: true } | { available: false; issue: ReadingIssue; key?: string } {
+    try { read(); return { available: true }; }
+    catch (err) {
+      return err instanceof ReadIssue ? { available: false, issue: err.issue, ...(err.key && { key: err.key }) } :
+        { available: false, issue: 'storage' };
+    }
   }
 
   function history(): Readonly<{ available: true; events: readonly TrailEvent[]; baseline: readonly TrailAction[] }> |
@@ -190,20 +294,47 @@ export function createProgressJournal(
     } catch { return { available: false }; }
   }
 
-  function saveSeed(origin: ReturnType<typeof recoverSeed>) {
-    if (origin.needsImport && storage.getItem(seedKey) === null) storage.setItem(seedKey, JSON.stringify(origin.seed));
+  const nextId = config.nextId ?? (() => globalThis.crypto.randomUUID());
+  type Written = readonly [string, string];
+  function append(key: string, record: SeedCandidate | TrailEvent): Written {
+    if (!eventIdLike(record.id) || storage.getItem(key) !== null) throw new Error('Invalid or colliding Academy record identity');
+    const raw = JSON.stringify(record);
+    storage.setItem(key, raw);
+    return [key, raw];
   }
 
-  function migrate(): ModuleSave {
+  function saveSeed(origin: Origin, id: string): Written | undefined {
+    if (!origin.needsImport) return;
+    if (!origin.source) throw new Error('Missing historical source');
+    return append(candidatePrefix + id, { schema: 1, evidence: origin.seed.evidence, id, source: origin.source });
+  }
+
+  function confirm(...written: (Written | undefined)[]): JournalSave {
+    try {
+      const fresh = read();
+      if (!written.every(entry => !entry || fresh.rows.get(entry[0]) === entry[1])) {
+        return { saved: false, reason: 'unreadable' };
+      }
+      return { saved: true, effect: written.some(Boolean) ? 'recorded' : 'no-op', session: fresh.session };
+    } catch { return { saved: false, reason: 'unreadable' }; }
+  }
+
+  function writeFailure(): JournalSave {
+    const fresh = load();
+    return { saved: false, reason: 'write-failed', ...(fresh.available && { session: fresh.session }) };
+  }
+
+  function migrate(): JournalSave {
     let state: ReturnType<typeof read>;
     try { state = read(); } catch { return { saved: false, reason: 'unreadable' }; }
+    if (!state.origin.needsImport) return confirm();
     try {
-      saveSeed(state.origin);
-      return { saved: true, session: state.session };
-    } catch { return { saved: false, reason: 'write-failed', session: state.session }; }
+      const added = saveSeed(state.origin, nextId());
+      return confirm(added);
+    } catch { return writeFailure(); }
   }
 
-  function dispatch(action: ModuleAction): ModuleSave {
+  function dispatch(action: ModuleAction): JournalSave {
     let state: ReturnType<typeof read>;
     try { state = read(); } catch { return { saved: false, reason: 'unreadable' }; }
     const prev = state.session, next = engine.reduce(prev, action);
@@ -213,31 +344,30 @@ export function createProgressJournal(
       case 'reset-objectives': logical = { kind: 'clear-practice' }; break;
       case 'reset-assessment': logical = { kind: 'clear-assessment' }; break;
       case 'toggle-lesson':
-        if (next === prev) return { saved: true, session: prev };
+        if (next === prev) return confirm();
         logical = { kind: 'lesson', ref: engine.lessons.get(action.id)!, done: next.readLessonIds.includes(action.id) }; break;
       case 'complete-objective':
-        if (next === prev || !engine.practice) return { saved: true, session: prev };
+        if (next === prev || !engine.practice) return confirm();
         logical = { kind: 'objective', ref: refOf(engine.practice), id: action.id }; break;
       case 'answer':
-        if (next === prev || !engine.assessment) return { saved: true, session: prev };
+        if (next === prev || !engine.assessment) return confirm();
         logical = { kind: 'answer', ref: refOf(engine.assessment), id: action.id, option: action.optionId }; break;
       case 'submit':
-        if (next === prev || !engine.assessment) return { saved: true, session: prev };
+        if (next === prev || !engine.assessment) return confirm();
         logical = { kind: 'submit', ref: refOf(engine.assessment), answers: { ...next.assessmentAnswers } }; break;
-      case 'apply-demo-preset': return { saved: true, session: prev };
+      case 'apply-demo-preset': return confirm();
     }
     try {
-      const id = (config.nextId ?? (() => globalThis.crypto.randomUUID()))();
+      const id = nextId();
       const ordinal = (state.list.at(-1)?.ordinal ?? 0) + 1;
-      if (!eventIdLike(id) || !Number.isSafeInteger(ordinal) || storage.getItem(eventPrefix + id) !== null) {
+      if (!eventIdLike(id) || !positiveInt(ordinal) || storage.getItem(eventPrefix + id) !== null) {
         throw new Error('Invalid or colliding Academy event identity');
       }
-      saveSeed(state.origin);
-      const event: TrailEvent = { schema: 1, id, ordinal, action: logical };
-      storage.setItem(eventPrefix + id, JSON.stringify(event));
-      return { saved: true, session: next };
-    } catch { return { saved: false, reason: 'write-failed', session: prev }; }
+      const seed = saveSeed(state.origin, id);
+      const event = append(eventPrefix + id, { schema: 1, id, ordinal, action: logical });
+      return confirm(seed, event);
+    } catch { return writeFailure(); }
   }
 
-  return { scope, load, history, migrate, dispatch };
+  return { scope, load, diagnose, history, migrate, dispatch };
 }
