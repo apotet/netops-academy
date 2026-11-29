@@ -4,7 +4,7 @@ import { EMPTY_CATALOG } from '../src/contracts/index.ts';
 import { LAB_KINDS } from '../src/laboratories/core/index.ts';
 import { createMockAsyncLabSession } from '../src/laboratories/core/async/index.ts';
 import {
-  createAcademyPrototypeLabRegistry, NETWORK_CLI_PROTOTYPE_REF, LINUX_LAB_PROTOTYPE_REF,
+  createAcademyPrototypeLabRegistry, NETWORK_CLI_PROTOTYPE_REF, LINUX_LAB_PROTOTYPE_REF, LINUX_LAB_REPORT_CONSOLE_REF,
   NETWORK_BUILDER_PROTOTYPE_REF, CODE_LAB_PROTOTYPE_REF,
 } from '../src/laboratories/engines/index.ts';
 
@@ -26,11 +26,11 @@ function noCredit(observation) {
   assert.equal('confirmedSkillIds' in observation, false);
 }
 
-test('opt-in registry lists six lanes with eleven unique fixtures without exposing a writer or enabling them', () => {
+test('opt-in registry lists six lanes with twelve unique fixtures without exposing a shared writer or awarding credit', () => {
   const registry = createAcademyPrototypeLabRegistry();
   const fixtures = registry.list();
   assert.deepEqual(new Set(fixtures.map(({ scenario }) => scenario.kind)), new Set(LAB_KINDS));
-  assert.equal(fixtures.length, 11);
+  assert.equal(fixtures.length, 12);
   assert.equal(new Set(fixtures.map(({ scenario }) => scenario.id + '@' + scenario.revision)).size, fixtures.length);
   assert.deepEqual(EMPTY_CATALOG.practices, []);
   assert.deepEqual(Object.keys(registry.builderView), ['currentRef', 'snapshot', 'subscribe']);
@@ -41,7 +41,7 @@ test('opt-in registry lists six lanes with eleven unique fixtures without exposi
     const { mode, session } = registry.open(descriptor);
     assert.equal(mode, scenario.kind === 'network-builder' ? 'builder' : 'static');
     assert.equal(adapter.execution, 'simulation');
-    assert.equal(session.capabilities.includes('console'), false);
+    assert.equal(session.capabilities.includes('console'), scenario.id === LINUX_LAB_REPORT_CONSOLE_REF.id);
     noCredit(session.check());
     assert.equal(session.returnContext.safeLanding, 'practice');
     assert.throws(() => registry.open({ ...descriptor, expectedTopology: undefined }), /topology revision conflict/);
