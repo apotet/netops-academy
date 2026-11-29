@@ -17,7 +17,7 @@ export interface PracticeSectionProps {
   completedObjectiveIds: readonly string[];
   honestStage: HonestMasteryStage;
   returnLabel: string | null;
-  onCompleteObjective: (objectiveId: string) => void;
+  onCompleteObjective: (objectiveId: string) => boolean;
   onResetObjectives: () => void;
   onReturnToOrigin: () => void;
   onOpenTextbookSection: (lessonId: string) => void;
@@ -60,7 +60,10 @@ export function PracticeSection({
   const checkObj1 = () => {
     const clean = broadcastInput.trim();
     if (selectedPrefix === '/26' && clean === '192.168.40.63') {
-      onCompleteObjective('obj-subnet-split');
+      if (!onCompleteObjective('obj-subnet-split')) {
+        setObj1Feedback('Ответ верный, но прогресс не сохранён.');
+        return;
+      }
       setObj1Feedback(
         'Верно: префикс /26 даёт 62 рабочих адреса (подходит для 50 хостов с минимальным запасом), а первая подсеть 192.168.40.0/26 завершается широковещательным адресом 192.168.40.63.',
       );
@@ -73,7 +76,10 @@ export function PracticeSection({
 
   const checkObj2 = () => {
     if (diagnosisChoice === 'mask-outside-subnet') {
-      onCompleteObjective('obj-gateway-mismatch');
+      if (!onCompleteObjective('obj-gateway-mismatch')) {
+        setObj2Feedback('Ответ верный, но прогресс не сохранён.');
+        return;
+      }
       setObj2Feedback(
         'Точно: при маске /24 локальная сеть хоста ограничена 10.12.4.0–10.12.4.255. Шлюз 10.12.5.1 лежит вне локального L2-сегмента, поэтому ядро не может доставить до него ARP.',
       );
@@ -86,7 +92,10 @@ export function PracticeSection({
 
   const checkObj3 = () => {
     if (routeChoice === '10.20.4.64/26') {
-      onCompleteObjective('obj-route-lpm');
+      if (!onCompleteObjective('obj-route-lpm')) {
+        setObj3Feedback('Ответ верный, но прогресс не сохранён.');
+        return;
+      }
       setObj3Feedback(
         'Верно: адрес 10.20.4.77 совпадает с /0, /16, /24 и /26 (диапазон .64–.127), но по правилу Longest Prefix Match побеждает наиболее специфичная маска 10.20.4.64/26.',
       );

@@ -7,6 +7,7 @@ import {
   type AcademyNode,
   type CareerRolePath,
 } from '../topology';
+import { DIRECTION_LAYOUT, ROLE_LAYOUT } from '../topology-layout';
 import type { HonestMasteryStage } from '../demo/ipDemoModule';
 
 export type MapMode = 'core' | 'evolution' | 'panorama';
@@ -64,19 +65,21 @@ export function MapGraph({
   const cardH = 60;
   const bandX = panorama ? [16, 236, 456, 676] : [16, 254, 492, 730];
   const nodePos = (item: AcademyNode) => {
+    const position = DIRECTION_LAYOUT[item.id];
     if (panorama) {
       return {
-        x: item.panoramaPos.x + 8,
-        y: item.panoramaPos.y + 18,
+        x: position.panoramaPos.x + 8,
+        y: position.panoramaPos.y + 18,
       };
     }
     return {
-      x: item.corePos.x + 14,
-      y: item.corePos.y + 18,
+      x: position.corePos.x + 14,
+      y: position.corePos.y + 18,
     };
   };
 
-  const roleAccent = role ? (isDark ? role.accentHexDark : role.accentHexLight) : 'var(--accent)';
+  const roleLayout = role ? ROLE_LAYOUT[role.id] : undefined;
+  const roleAccent = roleLayout ? (isDark ? roleLayout.accentHexDark : roleLayout.accentHexLight) : 'var(--accent)';
   const critical = new Set(role?.criticalNodeIds ?? []);
   const bonus = new Set(role && supporting ? role.supportingNodeIds : []);
   const connected = new Set<string>([
@@ -203,15 +206,16 @@ export function MapGraph({
             if (!source) return null;
             const p1 = nodePos(source);
             const active = role?.id === career.id;
+            const layout = ROLE_LAYOUT[career.id];
             const stroke = active
               ? isDark
-                ? career.accentHexDark
-                : career.accentHexLight
+                ? layout.accentHexDark
+                : layout.accentHexLight
               : 'var(--graph-line)';
             return (
               <path
                 key={`${from}-${career.id}`}
-                d={edgePath(p1.x + cardW / 2, p1.y, 934, career.panoramaY + 20)}
+                d={edgePath(p1.x + cardW / 2, p1.y, 934, layout.panoramaY + 20)}
                 stroke={stroke}
                 strokeWidth={active ? 2 : 1}
                 strokeDasharray={active ? undefined : '4 4'}
@@ -322,7 +326,8 @@ export function MapGraph({
         {panorama &&
           CAREER_ROLES.map((career) => {
             const selected = role?.id === career.id;
-            const accent = isDark ? career.accentHexDark : career.accentHexLight;
+            const layout = ROLE_LAYOUT[career.id];
+            const accent = isDark ? layout.accentHexDark : layout.accentHexLight;
             return (
               <g
                 key={career.id}
@@ -332,7 +337,7 @@ export function MapGraph({
                 aria-pressed={selected}
                 data-graph-role={career.id}
                 className="graph-choice"
-                transform={`translate(934 ${career.panoramaY - 4})`}
+                transform={`translate(934 ${layout.panoramaY - 4})`}
                 onClick={() => onRole(career.id)}
                 onKeyDown={(event) => onKeyActivate(event, () => onRole(career.id))}
                 style={{ opacity: role && !selected ? 0.42 : 1 }}
