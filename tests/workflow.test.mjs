@@ -7,7 +7,11 @@ const workflow = readFileSync(new URL('academy.yml', directory), 'utf8');
 const mainOnly = "if: github.event_name == 'push' && github.ref == 'refs/heads/main'";
 
 test('only verified main pushes can publish to production Pages', () => {
-  assert.deepEqual(readdirSync(directory), ['academy.yml']);
+  assert.deepEqual(readdirSync(directory).sort(), ['academy.yml', 'opencode-audit.yml', 'opencode-offline.yml']);
+  for (const name of ['opencode-audit.yml', 'opencode-offline.yml']) {
+    const audit = readFileSync(new URL(name, directory), 'utf8');
+    assert.doesNotMatch(audit, /actions\/(?:deploy-pages|upload-pages-artifact)|pages: write|id-token: write|pull_request_target/);
+  }
   const [verify, deploy] = workflow.split(/^  deploy:\s*$/m);
   assert.equal(workflow.split(mainOnly).length - 1, 2, 'Pages upload and deploy must each be main-only');
   assert.ok(verify.includes(mainOnly));
