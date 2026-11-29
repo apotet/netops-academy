@@ -47,8 +47,8 @@ export const ACADEMY_TIERS: AcademyTierMeta[] = [
   },
 ];
 
-export interface AcademyNode {
-  id: string;
+interface AcademyNodeSource {
+  readonly id: string;
   code: string;
   tier: AcademyTierId;
   tierLabel: string;
@@ -60,25 +60,21 @@ export interface AcademyNode {
 
 
 
-  prerequisites: string[];
-  outcomes: string[];
+  prerequisites: readonly string[];
+  outcomes: readonly string[];
 
   /** Per-node security practice shown when Security Companion Lens is active */
   securityNote: string;
   /** Per-node diagnostic practice shown when Diagnostics Companion Lens is active */
   diagnosticsNote: string;
   /** Optional cross-cutting stage annotations for SEC-X & OPS-X */
-  crosscuttingStages?: string[];
-  /** Coordinates in the clean 940x480 Core Map viewBox (zero clipping, generous spacing) */
-  corePos: { x: number; y: number };
-  /** Coordinates in the 1360x560 Full Panorama viewBox */
-  panoramaPos: { x: number; y: number };
+  crosscuttingStages?: readonly string[];
 
   isNewDomain?: boolean;
 }
 
-export interface CareerRolePath {
-  id: string;
+interface CareerRoleSource {
+  readonly id: string;
   code: string;
   category: CareerCategoryId;
   categoryLabel: string;
@@ -89,15 +85,11 @@ export interface CareerRolePath {
   /** Explicit explanation of what networking covers vs what must be mastered outside NetOps */
   qualificationBoundaryNote: string;
   /** Nodes strictly critical for this role */
-  criticalNodeIds: string[];
+  criticalNodeIds: readonly string[];
   /** Supporting / optional bonus nodes */
-  supportingNodeIds: string[];
+  supportingNodeIds: readonly string[];
   /** Competencies required OUTSIDE networking to actually qualify for this profession */
-  nonNetworkCoreSkills: string[];
-  /** Y-coordinate in the Panorama right column (x = 995) */
-  panoramaY: number;
-  accentHexLight: string;
-  accentHexDark: string;
+  nonNetworkCoreSkills: readonly string[];
 }
 
 export const CAREER_CATEGORIES: Array<{
@@ -127,7 +119,7 @@ export const CAREER_CATEGORIES: Array<{
   },
 ];
 
-export const ACADEMY_NODES: AcademyNode[] = [
+const NODE_SOURCE = [
   /* ---------------------- TIER 1: FOUNDATION ---------------------- */
   {
     id: 'net-basics',
@@ -151,8 +143,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Границы доверенных и недоверенных сегментов',
     diagnosticsNote: 'Базовая проверка связности: линк → IP → шлюз',
-    corePos: { x: 112, y: 112 },
-    panoramaPos: { x: 105, y: 120 },
   },
   {
     id: 'cables-optics-poe',
@@ -176,8 +166,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Контроль физических портов и неиспользуемых розеток',
     diagnosticsNote: 'DOM/DDM уровни оптики, CRC-ошибки, рефлектометрия',
-    corePos: { x: 112, y: 242 },
-    panoramaPos: { x: 105, y: 270 },
   },
   {
     id: 'linux-net',
@@ -201,8 +189,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'SSH-ключи, nftables, изоляция namespaces',
     diagnosticsNote: 'ip route get, ss -tulnp, tcpdump, conntrack',
-    corePos: { x: 112, y: 372 },
-    panoramaPos: { x: 105, y: 420 },
     isNewDomain: true,
   },
 
@@ -229,8 +215,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Понимание поверхности атак на каждом уровне стека',
     diagnosticsNote: 'Послойная изоляция сбоев от L1 до L7',
-    corePos: { x: 344, y: 82 },
-    panoramaPos: { x: 325, y: 90 },
   },
   {
     id: 'switching',
@@ -254,8 +238,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Port Security, BPDU Guard, DHCP Snooping, DAI',
     diagnosticsNote: 'show mac address-table, STP-топология, шторм L2',
-    corePos: { x: 344, y: 188 },
-    panoramaPos: { x: 325, y: 210 },
   },
   {
     id: 'ip-addressing',
@@ -279,8 +261,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'RA Guard в IPv6, фильтрация bogon-префиксов',
     diagnosticsNote: 'Поиск перекрытия масок, неверный шлюз, 169.254.x.x',
-    corePos: { x: 344, y: 294 },
-    panoramaPos: { x: 325, y: 330 },
 
   },
   {
@@ -305,8 +285,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'SYN-flood защита, stateful-инспекция, TLS поверх TCP',
     diagnosticsNote: 'Wireshark TCP stream, потери, MSS clamping',
-    corePos: { x: 344, y: 400 },
-    panoramaPos: { x: 325, y: 450 },
   },
 
   /* ---------------- TIER 3: ROUTING, SERVICES & MEDIA ---------------- */
@@ -332,8 +310,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Аутентификация OSPF, uRPF, зональные ACL',
     diagnosticsNote: 'show ip route, traceroute, петли маршрутизации',
-    corePos: { x: 584, y: 66 },
-    panoramaPos: { x: 550, y: 74 },
   },
   {
     id: 'bgp-wan',
@@ -357,8 +333,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'RPKI, prefix-lists, шифрование IPSec / WireGuard',
     diagnosticsNote: 'BGP session states, looking glass, MTU в туннелях',
-    corePos: { x: 584, y: 156 },
-    panoramaPos: { x: 550, y: 174 },
     isNewDomain: true,
   },
   {
@@ -383,8 +357,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'DNSSEC, mTLS, защита DHCP и NTP amplification',
     diagnosticsNote: 'dig +trace, проверка TLS-цепочек, логи DHCP',
-    corePos: { x: 584, y: 246 },
-    panoramaPos: { x: 550, y: 274 },
   },
   {
     id: 'wireless',
@@ -408,8 +380,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'WPA3-Enterprise, 802.1X/RADIUS, rogue AP detection',
     diagnosticsNote: 'RSSI/SNR, утилизация эфира, анализ роуминга',
-    corePos: { x: 584, y: 336 },
-    panoramaPos: { x: 550, y: 374 },
   },
   {
     id: 'ip-telephony',
@@ -433,8 +403,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'SIPS/SRTP, защита от SIP-фрода и изоляция Voice VLAN',
     diagnosticsNote: 'Джиттер, потери RTP, Wireshark VoIP Calls',
-    corePos: { x: 584, y: 424 },
-    panoramaPos: { x: 550, y: 474 },
     isNewDomain: true,
   },
 
@@ -461,8 +429,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Зонирование безопасности, DMZ, отказоустойчивые NGFW',
     diagnosticsNote: 'Тестирование отказоустойчивости и планов переключения',
-    corePos: { x: 822, y: 92 },
-    panoramaPos: { x: 785, y: 105 },
     isNewDomain: true,
   },
   {
@@ -487,8 +453,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Security Groups, NACL, PrivateLink, Zero Trust',
     diagnosticsNote: 'VPC Flow Logs, трассировка путей в облаке и CNI',
-    corePos: { x: 822, y: 198 },
-    panoramaPos: { x: 785, y: 225 },
     isNewDomain: true,
   },
   {
@@ -513,8 +477,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Хранение секретов (Vault), RBAC, аудит изменений в Git',
     diagnosticsNote: 'Автоматические pre/post-checks и откат конфигураций',
-    corePos: { x: 822, y: 304 },
-    panoramaPos: { x: 785, y: 345 },
     isNewDomain: true,
   },
   {
@@ -539,8 +501,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
 
     securityNote: 'Модель Пердью, IEC 62443, однонаправленные шлюзы и IDMZ',
     diagnosticsNote: 'Контроль джиттера PTP, переключение колец MRP/HSR',
-    corePos: { x: 822, y: 410 },
-    panoramaPos: { x: 785, y: 465 },
   },
 
   /* ---------- CROSS-CUTTING COMPANION LAYERS (Lenses, not bulky bars!) ---------- */
@@ -572,8 +532,6 @@ export const ACADEMY_NODES: AcademyNode[] = [
       'Этап 03 · Маршруты и сервисы: ACL, NGFW, IPSec/WireGuard, RPKI, 802.1X',
       'Этап 04 · Масштаб и среды: Zero Trust, Cloud Security Groups, OT IDMZ',
     ],
-    corePos: { x: 0, y: 0 },
-    panoramaPos: { x: 0, y: 0 },
   },
   {
     id: 'monitoring-diagnostics',
@@ -603,12 +561,22 @@ export const ACADEMY_NODES: AcademyNode[] = [
       'Этап 03 · Маршруты и сервисы: mtr, таблицы OSPF/BGP, dig, VoIP/Wi-Fi',
       'Этап 04 · Масштаб и среды: NetFlow, Streaming Telemetry (gNMI), RCA и SLO',
     ],
-    corePos: { x: 0, y: 0 },
-    panoramaPos: { x: 0, y: 0 },
   },
-];
+] as const satisfies readonly AcademyNodeSource[];
 
-export const ACADEMY_EDGES: Array<{ from: string; to: string }> = ACADEMY_NODES.filter(
+export type AcademyDirectionId = (typeof NODE_SOURCE)[number]['id'];
+export interface AcademyNode extends AcademyNodeSource {
+  readonly id: AcademyDirectionId;
+  readonly prerequisites: readonly AcademyDirectionId[];
+}
+// References must point to known directions; no separate copy of the IDs is needed.
+export const ACADEMY_NODES: readonly AcademyNode[] = NODE_SOURCE;
+
+export interface AcademyPrerequisiteEdge {
+  readonly from: AcademyDirectionId;
+  readonly to: AcademyDirectionId;
+}
+export const ACADEMY_EDGES: readonly AcademyPrerequisiteEdge[] = ACADEMY_NODES.filter(
   (n) => n.tier !== 'crosscutting'
 ).flatMap((node) =>
   node.prerequisites
@@ -622,7 +590,7 @@ export const ACADEMY_EDGES: Array<{ from: string; to: string }> = ACADEMY_NODES.
 /* -------------------------------------------------------------------------- */
 /* CAREER EVOLUTION TAXONOMY (9 roles across 4 honest structural categories)  */
 /* -------------------------------------------------------------------------- */
-export const CAREER_ROLES: CareerRolePath[] = [
+const ROLE_SOURCE = [
   /* 1. CORE PROFESSION */
   {
     id: 'network-engineer',
@@ -652,9 +620,6 @@ export const CAREER_ROLES: CareerRolePath[] = [
     ],
     supportingNodeIds: ['bgp-wan', 'ip-telephony'],
     nonNetworkCoreSkills: [],
-    panoramaY: 54,
-    accentHexLight: '#0f766e',
-    accentHexDark: '#2dd4bf',
   },
 
   /* 2. CAREER GROWTH INSIDE NETWORKING */
@@ -687,9 +652,6 @@ export const CAREER_ROLES: CareerRolePath[] = [
       'Оформление HLD/LLD и защита архитектурных решений (ADR)',
       'Оценка TCO, SLA операторов и планирование ёмкости на 3–5 лет',
     ],
-    panoramaY: 112,
-    accentHexLight: '#1d4ed8',
-    accentHexDark: '#38bdf8',
   },
   {
     id: 'net-automation-eng',
@@ -720,9 +682,6 @@ export const CAREER_ROLES: CareerRolePath[] = [
       'Инженерный Python (тестирование, API, типизация, Git-flow)',
       'CI/CD-пайплайны и автотесты топологий (Containerlab / Batfish)',
     ],
-    panoramaY: 170,
-    accentHexLight: '#0369a1',
-    accentHexDark: '#60a5fa',
   },
 
   /* 3. SPECIALIZATIONS */
@@ -756,9 +715,6 @@ export const CAREER_ROLES: CareerRolePath[] = [
       'Корреляция событий в SIEM, сигнатуры IDS/IPS (Suricata / Zeek)',
       'Прикладная криптография, управление PKI и реагирование на инциденты',
     ],
-    panoramaY: 228,
-    accentHexLight: '#be123c',
-    accentHexDark: '#fb7185',
   },
   {
     id: 'ot-engineer',
@@ -788,9 +744,6 @@ export const CAREER_ROLES: CareerRolePath[] = [
       'Архитектура ПЛК / SCADA и протоколы полевого уровня',
       'Стандарты безопасности АСУ ТП (IEC 62443) и требования ЭМС',
     ],
-    panoramaY: 286,
-    accentHexLight: '#c2410c',
-    accentHexDark: '#fb923c',
   },
 
   /* 4. ADJACENT IT PROFESSIONS (Honest bounded network contribution!) */
@@ -823,9 +776,6 @@ export const CAREER_ROLES: CareerRolePath[] = [
       'Администрирование Linux/Windows Server, Active Directory / FreeIPA',
       'Виртуализация (Proxmox/VMware/KVM), СХД и стратегии бэкапов',
     ],
-    panoramaY: 344,
-    accentHexLight: '#475569',
-    accentHexDark: '#94a3b8',
   },
   {
     id: 'cloud-engineer',
@@ -856,9 +806,6 @@ export const CAREER_ROLES: CareerRolePath[] = [
       'Terraform / OpenTofu и модульная инфраструктура как код (IaC)',
       'Cloud IAM, управляемые БД/очереди, объектные хранилища и FinOps',
     ],
-    panoramaY: 402,
-    accentHexLight: '#0284c7',
-    accentHexDark: '#38bdf8',
   },
   {
     id: 'devops',
@@ -890,9 +837,6 @@ export const CAREER_ROLES: CareerRolePath[] = [
       'CI/CD-пайплайны (GitHub Actions / GitLab CI), GitOps и управление секретами',
       'Инфраструктура как код (Terraform) и сборка/доставка артефактов',
     ],
-    panoramaY: 460,
-    accentHexLight: '#6d28d9',
-    accentHexDark: '#a78bfa',
   },
   {
     id: 'sre',
@@ -925,9 +869,22 @@ export const CAREER_ROLES: CareerRolePath[] = [
       'Распределённые системы, консенсус, очереди и деградация под нагрузкой',
       'Практики SLO/SLI, Error Budgets, постмортемы и хаос-тестирование',
     ],
-    panoramaY: 518,
-    accentHexLight: '#b45309',
-    accentHexDark: '#fbbf24',
   },
-];
+] as const satisfies readonly CareerRoleSource[];
 
+export type AcademyRoleId = (typeof ROLE_SOURCE)[number]['id'];
+export interface CareerRolePath extends CareerRoleSource {
+  readonly id: AcademyRoleId;
+  readonly criticalNodeIds: readonly AcademyDirectionId[];
+  readonly supportingNodeIds: readonly AcademyDirectionId[];
+}
+export const CAREER_ROLES: readonly CareerRolePath[] = ROLE_SOURCE;
+
+/** Semantic data can be consumed without importing the Studio layout or components. */
+export const ACADEMY_SEMANTIC_GRAPH = {
+  tiers: ACADEMY_TIERS,
+  directions: ACADEMY_NODES,
+  prerequisiteEdges: ACADEMY_EDGES,
+  careerCategories: CAREER_CATEGORIES,
+  careerRoles: CAREER_ROLES,
+} as const;

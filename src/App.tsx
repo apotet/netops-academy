@@ -22,6 +22,7 @@ import {
   type AcademyFrame, type AcademyNavigationSpec, type AcademyRoute, type AcademySurface,
 } from './engine/navigation';
 import type { ModuleAction } from './engine/module';
+import { createStudioResourceBridge, withoutStudioResourceLink } from './engine/studio-resources';
 import { ACADEMY_NODES, CAREER_ROLES } from './topology';
 
 const THEME_STORAGE_KEY = 'netops-academy-theme-v2';
@@ -32,6 +33,7 @@ const NAVIGATION: AcademyNavigationSpec = {
   nodeIds: new Set(ACADEMY_NODES.map(item => item.id)),
   roleIds: new Set(CAREER_ROLES.map(item => item.id)),
 };
+const STUDIO_RESOURCES = createStudioResourceBridge(import.meta.env.BASE_URL);
 const demoStore = createDemoSessionStore({
   getItem: key => window.localStorage.getItem(key),
   setItem: (key, value) => window.localStorage.setItem(key, value),
@@ -53,8 +55,25 @@ function readInitialSession(): DemoSessionEvidence {
   return loaded.available ? fromDemoEngineSession(loaded.session) : CLEAN_DEMO_SESSION;
 }
 
-function readRoute(): AcademyRoute {
-  return readAcademyRoute(window.location.hash, window.location.search, NAVIGATION);
+function readRoute(location: Pick<URL, 'pathname' | 'search' | 'hash'> = window.location) {
+  const resource = STUDIO_RESOURCES.read(location);
+  if (resource.status === 'absent') {
+    return { resource, frame: readAcademyRoute(location.hash, location.search, NAVIGATION) };
+  }
+  // Renderer frames are a legacy view model, not a source of exact URLs or return targets.
+  const frame = readAcademyRoute('#overview', '', NAVIGATION);
+  if (resource.status === 'resolved') {
+    const { target, returnTo } = resource.route;
+    if (target.kind === 'lesson') return {
+      resource, frame: { ...frame, surface: 'textbook', lessonId: target.activity.id } satisfies AcademyRoute,
+    };
+    if (target.kind === 'practice') return {
+      resource, frame: {
+        ...frame, surface: 'practice', lessonId: returnTo?.kind === 'lesson' ? returnTo.activity.id : frame.lessonId,
+      } satisfies AcademyRoute,
+    };
+  }
+  return { resource: { status: 'invalid' } as const, frame };
 }
 
 function returnLabel(origin: AcademyFrame | undefined, destination: AcademySurface): string | null {
@@ -82,11 +101,17 @@ export default function App() {
   const [dark, setDark] = useState<boolean>(readInitialTheme);
   const [route, setRoute] = useState(readRoute);
   const currentRoute = useRef(route);
-  const { surface, nodeId: selectedNodeId, roleId: selectedRoleId, lessonId: activeLessonId } = route;
+  const { frame, resource } = route;
+  const invalidResource = resource.status === 'invalid';
+  const { surface, nodeId: selectedNodeId, roleId: selectedRoleId, lessonId: activeLessonId } = frame;
   const [session, setSession] = useState<DemoSessionEvidence>(readInitialSession);
   const [mapFullscreen, setMapFullscreen] = useState<boolean>(false);
   const mastery = useMemo(() => evaluateDemoMastery(session), [session]);
-  const sourceLabel = returnLabel(route.origins[0], surface);
+  const origin = resource.status === 'resolved' ? resource.route.returnTo : undefined;
+  const sourceLabel = origin?.kind === 'lesson'
+    ? returnLabel({ ...frame, surface: 'textbook', lessonId: origin.activity.id }, surface)
+    : origin?.kind === 'practice' ? returnLabel({ ...frame, surface: 'practice' }, surface)
+    : resource.status === 'resolved' ? 'К обзору Академии' : returnLabel(frame.origins[0], surface);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -99,12 +124,12 @@ export default function App() {
 
   useEffect(() => {
     const onLocationChange = () => {
-      // Keep normal in-page skip-link navigation separate from Academy routes.
-      if (window.location.hash === '#academy-main') return;
       const next = readRoute();
+      // A legacy skip anchor isn't a route. It must never hide a malformed exact link.
+      if (window.location.hash === '#academy-main' && next.resource.status === 'absent') return;
       currentRoute.current = next;
       setRoute(next);
-      if (next.surface !== 'map') setMapFullscreen(false);
+      if (next.frame.surface !== 'map') setMapFullscreen(false);
     };
     const onProgress = (event: StorageEvent) => {
       if (event.key !== null && event.key !== demoStore.key) return;
@@ -121,12 +146,11 @@ export default function App() {
     };
   }, []);
 
-  const commitRoute = (next: AcademyRoute, replace = false, scroll = false) => {
+  const syncRoute = (next: ReturnType<typeof readRoute>, destination: string, replace = false, scroll = false) => {
     currentRoute.current = next;
     setRoute(next);
-    if (next.surface !== 'map') setMapFullscreen(false);
+    if (next.frame.surface !== 'map') setMapFullscreen(false);
     const loc = window.location;
-    const destination = writeAcademyRoute(new URL(loc.href), next, NAVIGATION);
     if (destination !== loc.pathname + loc.search + loc.hash) {
       if (replace) window.history.replaceState(null, '', destination);
       else window.history.pushState(null, '', destination);
@@ -134,30 +158,61 @@ export default function App() {
     if (scroll) window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
+  const commitRoute = (next: AcademyRoute, replace = false, scroll = false) => {
+    const loc = withoutStudioResourceLink(new URL(window.location.href));
+    syncRoute({ resource: { status: 'absent' }, frame: next }, writeAcademyRoute(loc, next, NAVIGATION), replace, scroll);
+  };
+
+  const commitResource = (href: string | undefined, scroll = true) => {
+    if (!href) return false;
+    const next = readRoute(new URL(href, window.location.href));
+    if (next.resource.status !== 'resolved') return false;
+    syncRoute(next, href, false, scroll);
+    return true;
+  };
+
   const navigate = (next: AcademySurface, rememberOrigin = false, lessonId?: string) => {
-    commitRoute(navigateAcademy(currentRoute.current, next, NAVIGATION, { rememberOrigin, lessonId }), false, true);
+    commitRoute(navigateAcademy(currentRoute.current.frame, next, NAVIGATION, { rememberOrigin, lessonId }), false, true);
   };
 
   const selectNode = (nodeId: string) => {
-    if (NAVIGATION.nodeIds.has(nodeId)) commitRoute({ ...currentRoute.current, nodeId }, true);
+    if (NAVIGATION.nodeIds.has(nodeId)) commitRoute({ ...currentRoute.current.frame, nodeId }, true);
   };
   const selectRole = (roleId: string | null) => {
-    if (!roleId || NAVIGATION.roleIds.has(roleId)) commitRoute({ ...currentRoute.current, roleId }, true);
+    if (!roleId || NAVIGATION.roleIds.has(roleId)) commitRoute({ ...currentRoute.current.frame, roleId }, true);
   };
   const selectLesson = (lessonId: string) => {
-    if (NAVIGATION.lessonIds.has(lessonId)) commitRoute({ ...currentRoute.current, lessonId });
+    const current = currentRoute.current;
+    if (current.resource.status === 'resolved') {
+      commitResource(STUDIO_RESOURCES.lessonHref(lessonId, current.resource.route.returnTo), false);
+    } else if (NAVIGATION.lessonIds.has(lessonId)) commitRoute({ ...current.frame, lessonId });
   };
 
   const handleOpenMap = (roleId?: string) => {
-    const current = currentRoute.current;
+    const current = currentRoute.current.frame;
     const from = roleId && NAVIGATION.roleIds.has(roleId) ? { ...current, roleId } : current;
     commitRoute(navigateAcademy(from, 'map', NAVIGATION), false, true);
   };
 
-  const handleOpenTextbook = (lessonId?: string) => navigate('textbook', true, lessonId);
-  const handleOpenPractice = () => navigate('practice', true);
+  const handleOpenTextbook = (lessonId?: string) => {
+    const current = currentRoute.current;
+    if (current.resource.status === 'resolved') {
+      commitResource(STUDIO_RESOURCES.lessonHref(lessonId ?? current.frame.lessonId, current.resource.route.target));
+    } else navigate('textbook', true, lessonId);
+  };
+  const handleOpenPractice = () => {
+    const current = currentRoute.current;
+    if (current.resource.status === 'resolved') {
+      commitResource(STUDIO_RESOURCES.practiceHref(current.resource.route.target));
+    } else navigate('practice', true);
+  };
   const handleOpenProgress = () => navigate('progress', true);
-  const handleReturn = () => commitRoute(returnAcademy(currentRoute.current, NAVIGATION), false, true);
+  const handleReturn = () => {
+    const current = currentRoute.current;
+    if (current.resource.status === 'resolved') {
+      if (!commitResource(STUDIO_RESOURCES.returnHref(current.resource.route))) navigate('overview');
+    } else commitRoute(returnAcademy(current.frame, NAVIGATION), false, true);
+  };
 
   const updateSession = (action: ModuleAction) => {
     // Persist first. No React effect writes a fallback after a read/storage error.
@@ -195,7 +250,15 @@ export default function App() {
       )}
 
       <main id="academy-main" className="academy-main" tabIndex={-1}>
-        {surface === 'overview' && (
+        {invalidResource && (
+          <section aria-labelledby="studio-resource-unavailable">
+            <h1 id="studio-resource-unavailable">Учебный ресурс недоступен по этому адресу</h1>
+            <p>Проверьте ссылку или вернитесь к обзору Академии.</p>
+            <button type="button" className="btn-primary" onClick={() => navigate('overview')}>К обзору Академии</button>
+          </section>
+        )}
+
+        {!invalidResource && surface === 'overview' && (
           <OverviewSection
             activeRoleId={selectedRoleId}
             demoStage={mastery.honestStage}
@@ -207,7 +270,7 @@ export default function App() {
           />
         )}
 
-        {surface === 'map' && (
+        {!invalidResource && surface === 'map' && (
           <MapWorkspace
             dark={dark}
             selectedNodeId={selectedNodeId}
@@ -222,7 +285,7 @@ export default function App() {
           />
         )}
 
-        {surface === 'textbook' && (
+        {!invalidResource && surface === 'textbook' && (
           <TextbookSection
             activeLessonId={activeLessonId}
             readLessonIds={session.readLessonIds}
@@ -236,7 +299,7 @@ export default function App() {
           />
         )}
 
-        {surface === 'practice' && (
+        {!invalidResource && surface === 'practice' && (
           <PracticeSection
             completedObjectiveIds={session.completedObjectiveIds}
             honestStage={mastery.honestStage}
@@ -249,7 +312,7 @@ export default function App() {
           />
         )}
 
-        {surface === 'progress' && (
+        {!invalidResource && surface === 'progress' && (
           <ProgressSection
             session={session}
             honestStage={mastery.honestStage}
@@ -269,7 +332,7 @@ export default function App() {
             onOpenPractice={handleOpenPractice}
             onSelectDirectionOnMap={(directionId) => {
               if (!NAVIGATION.nodeIds.has(directionId)) return;
-              commitRoute(navigateAcademy({ ...currentRoute.current, nodeId: directionId }, 'map', NAVIGATION), false, true);
+              commitRoute(navigateAcademy({ ...currentRoute.current.frame, nodeId: directionId }, 'map', NAVIGATION), false, true);
             }}
           />
         )}

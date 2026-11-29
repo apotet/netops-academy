@@ -27,7 +27,7 @@ import {
 import type { HonestMasteryStage } from '../demo/ipDemoModule';
 import { MapGraph, type CompanionLens, type MapMode } from './MapGraph';
 
-const NODES_BY_ID = new Map(ACADEMY_NODES.map((item) => [item.id, item]));
+const NODES_BY_ID = new Map<string, AcademyNode>(ACADEMY_NODES.map((item) => [item.id, item]));
 const STRUCTURED = ACADEMY_NODES.filter((item) => item.tier !== 'crosscutting');
 
 const MODES: ReadonlyArray<{ id: MapMode; label: string; shortLabel: string }> = [
