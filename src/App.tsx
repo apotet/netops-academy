@@ -4,11 +4,9 @@ import {
   DEMO_ENGINE,
   DEMO_LESSONS,
   PRESET_DEMO_SESSION,
-  createDemoSessionStore,
   demoOptionId,
   evaluateDemoMastery,
   fromDemoEngineSession,
-  toDemoEngineSession,
   type DemoSessionEvidence,
 } from './demo/ipDemoModule';
 import { MapWorkspace } from './components/MapWorkspace';
@@ -22,6 +20,7 @@ import {
   type AcademyFrame, type AcademyNavigationSpec, type AcademyRoute, type AcademySurface,
 } from './engine/navigation';
 import type { ModuleAction } from './engine/module';
+import { createStudioJournal, STUDIO_JOURNAL_FILENAME } from './engine/studio-journal';
 import { createStudioResourceBridge, withoutStudioResourceLink } from './engine/studio-resources';
 import { ACADEMY_NODES, CAREER_ROLES } from './topology';
 
@@ -34,7 +33,9 @@ const NAVIGATION: AcademyNavigationSpec = {
   roleIds: new Set(CAREER_ROLES.map(item => item.id)),
 };
 const STUDIO_RESOURCES = createStudioResourceBridge(import.meta.env.BASE_URL);
-const demoStore = createDemoSessionStore({
+const journal = createStudioJournal({
+  get length() { return window.localStorage.length; },
+  key: index => window.localStorage.key(index),
   getItem: key => window.localStorage.getItem(key),
   setItem: (key, value) => window.localStorage.setItem(key, value),
 });
@@ -50,9 +51,10 @@ function readInitialTheme(): boolean {
   return false;
 }
 
-function readInitialSession(): DemoSessionEvidence {
-  const loaded = demoStore.load();
-  return loaded.available ? fromDemoEngineSession(loaded.session) : CLEAN_DEMO_SESSION;
+function readProgress() {
+  const loaded = journal.load();
+  return { session: loaded.available ? fromDemoEngineSession(loaded.session) : CLEAN_DEMO_SESSION,
+    unavailable: !loaded.available, archive: journal.hasLegacyArchive() };
 }
 
 function readRoute(location: Pick<URL, 'pathname' | 'search' | 'hash'> = window.location) {
@@ -104,8 +106,12 @@ export default function App() {
   const { frame, resource } = route;
   const invalidResource = resource.status === 'invalid';
   const { surface, nodeId: selectedNodeId, roleId: selectedRoleId, lessonId: activeLessonId } = frame;
-  const [session, setSession] = useState<DemoSessionEvidence>(readInitialSession);
+  const [progress, setProgress] = useState(readProgress);
+  const [preset, setPreset] = useState(false);
+  const [progressNotice, setProgressNotice] = useState('');
+  const [exportNotice, setExportNotice] = useState('');
   const [mapFullscreen, setMapFullscreen] = useState<boolean>(false);
+  const session: DemoSessionEvidence = preset ? PRESET_DEMO_SESSION : progress.session;
   const mastery = useMemo(() => evaluateDemoMastery(session), [session]);
   const origin = resource.status === 'resolved' ? resource.route.returnTo : undefined;
   const sourceLabel = origin?.kind === 'lesson'
@@ -132,13 +138,13 @@ export default function App() {
       if (next.frame.surface !== 'map') setMapFullscreen(false);
     };
     const onProgress = (event: StorageEvent) => {
-      if (event.key !== null && event.key !== demoStore.key) return;
-      const loaded = demoStore.load();
-      if (loaded.available) setSession(fromDemoEngineSession(loaded.session));
+      if (!journal.watches(event.key)) return;
+      setProgress(readProgress());
     };
     window.addEventListener('hashchange', onLocationChange);
     window.addEventListener('popstate', onLocationChange);
     window.addEventListener('storage', onProgress);
+    setProgress(readProgress()); // Cover a peer write during our initial render.
     return () => {
       window.removeEventListener('hashchange', onLocationChange);
       window.removeEventListener('popstate', onLocationChange);
@@ -215,9 +221,47 @@ export default function App() {
   };
 
   const updateSession = (action: ModuleAction) => {
-    // Persist first. No React effect writes a fallback after a read/storage error.
-    const result = demoStore.dispatch(action);
-    if (result.session) setSession(fromDemoEngineSession(result.session));
+    if (invalidResource || preset || progress.unavailable) return false;
+    // Read the durable result first. A failed/uncertain write is never reported as saved or retried.
+    const result = journal.dispatch(action);
+    if (!result.saved) {
+      setProgress(readProgress());
+      setProgressNotice('Подтвердить запись не удалось. Проверьте журнал после обновления страницы.');
+      return false;
+    }
+    setProgress({ session: fromDemoEngineSession(result.session), unavailable: false, archive: journal.hasLegacyArchive() });
+    setProgressNotice('');
+    return action.type !== 'complete-objective' || result.session.completedObjectiveIds.includes(action.id);
+  };
+
+  const clearOrExitDemo = () => {
+    if (preset) {
+      setPreset(false);
+      setProgress(readProgress());
+    } else updateSession({ type: 'reset-all' });
+  };
+
+  const exportProgress = async () => {
+    setExportNotice('');
+    try {
+      const result = await journal.exportRecovery();
+      if (!result.ok) {
+        setExportNotice('Экспорт недоступен. Закройте лишние вкладки и попробуйте ещё раз.');
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = STUDIO_JOURNAL_FILENAME;
+      document.body.append(download);
+      try { download.click(); } finally {
+        download.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      setExportNotice('Архив локального журнала подготовлен к скачиванию.');
+    } catch {
+      setExportNotice('Не удалось подготовить архив локального журнала.');
+    }
   };
   const handleAnswerQuestion = (id: string, optionIndex: number) => {
     const optionId = demoOptionId(id, optionIndex);
@@ -250,6 +294,12 @@ export default function App() {
       )}
 
       <main id="academy-main" className="academy-main" tabIndex={-1}>
+        {!invalidResource && (progress.unavailable || progressNotice || preset) && (
+          <p role="status" className="mono-meta">
+            {progress.unavailable ? 'Локальный прогресс недоступен. Старые данные не изменены; можно сохранить архив в разделе прогресса.'
+              : progressNotice || 'Демо-пример открыт только для просмотра. Эти данные не записываются в журнал.'}
+          </p>
+        )}
         {invalidResource && (
           <section aria-labelledby="studio-resource-unavailable">
             <h1 id="studio-resource-unavailable">Учебный ресурс недоступен по этому адресу</h1>
@@ -323,10 +373,11 @@ export default function App() {
             onAnswerQuestion={handleAnswerQuestion}
             onSubmitAssessment={() => updateSession({ type: 'submit' })}
             onResetAssessment={() => updateSession({ type: 'reset-assessment' })}
-            onApplyCleanStart={() => updateSession({ type: 'reset-all' })}
-            onApplyDemoPreset={() =>
-              updateSession({ type: 'apply-demo-preset', session: toDemoEngineSession(PRESET_DEMO_SESSION) })
-            }
+            onApplyCleanStart={clearOrExitDemo}
+            onApplyDemoPreset={() => { setPreset(true); setProgressNotice(''); }}
+            legacyArchive={progress.archive}
+            exportNotice={exportNotice}
+            onExportProgress={() => void exportProgress()}
             onReturnToOrigin={handleReturn}
             onOpenTextbookSection={(lessonId) => handleOpenTextbook(lessonId)}
             onOpenPractice={handleOpenPractice}

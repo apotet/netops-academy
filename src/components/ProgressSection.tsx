@@ -29,6 +29,9 @@ export interface ProgressSectionProps {
   onResetAssessment: () => void;
   onApplyCleanStart: () => void;
   onApplyDemoPreset: () => void;
+  legacyArchive: boolean;
+  exportNotice: string;
+  onExportProgress: () => void;
   onReturnToOrigin: () => void;
   onOpenTextbookSection: (lessonId: string) => void;
   onOpenPractice: () => void;
@@ -47,6 +50,9 @@ export function ProgressSection({
   onResetAssessment,
   onApplyCleanStart,
   onApplyDemoPreset,
+  legacyArchive,
+  exportNotice,
+  onExportProgress,
   onReturnToOrigin,
   onOpenTextbookSection,
   onOpenPractice,
@@ -118,7 +124,7 @@ export function ProgressSection({
                   aria-pressed={!session.isSimulatedPreset}
                   onClick={onApplyCleanStart}
                 >
-                  Чистый старт
+                  {session.isSimulatedPreset ? 'Вернуться к своим действиям' : 'Чистый старт'}
                 </button>
                 <button
                   type="button"
@@ -165,7 +171,14 @@ export function ProgressSection({
               </div>
             </dl>
 
+            {legacyArchive && (
+              <p>Предыдущий IP-прогресс сохранён в архиве. В новый журнал допускается только совместимый черновик ответов, без зачёта.</p>
+            )}
             <div className="slot-actions">
+              <button type="button" className="toolbar-btn" onClick={onExportProgress}>
+                Скачать архив журнала
+              </button>
+              {exportNotice && <p role="status">{exportNotice}</p>}
               <button
                 type="button"
                 className="toolbar-btn"
