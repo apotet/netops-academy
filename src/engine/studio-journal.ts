@@ -97,3 +97,12 @@ export function createStudioJournal(storage: JournalPort, config: { readonly nex
     scope: journal.scope,
   };
 }
+
+/** Unmounted operator binding: the same reader and evidence policy as Studio, without active write methods. */
+export function createBoundStudioQuarantine(storage: JournalPort) {
+  if (demoBankRevisionReused) throw new Error('Unrecognized Studio recovery policy');
+  const { scope, inspectQuarantine, restoreQuarantine } = createProgressJournal(storage, studioEngine, {
+    legacy: [{ engine: oldEngine, codec: legacyCodec }],
+  });
+  return { scope, versionKey: studioEngine.versionKey, inspectQuarantine, restoreQuarantine };
+}

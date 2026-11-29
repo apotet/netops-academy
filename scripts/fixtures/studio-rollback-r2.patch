@@ -1,0 +1,13 @@
+diff --git a/src/demo/ipDemoModule.ts b/src/demo/ipDemoModule.ts
+--- a/src/demo/ipDemoModule.ts
++++ b/src/demo/ipDemoModule.ts
+@@ -283,3 +283,3 @@
+   id: 'demo-module-net05-core',
+-  revision: 1,
++  revision: 2,
+   title: 'IP-адресация: образец модульного подключения',
+@@ -297,3 +297,3 @@
+   id: 'demo-course-net05',
+-  revision: 1,
++  revision: 2,
+   directionId: 'ip-addressing',
