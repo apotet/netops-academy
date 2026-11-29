@@ -1,7 +1,7 @@
 import { Menu, Moon, Sun, X } from 'lucide-react';
 import { useState } from 'react';
 
-export type AcademySurface = 'overview' | 'map' | 'textbook' | 'practice' | 'progress';
+import type { AcademySurface } from '../engine/navigation';
 
 const NAV_ITEMS: ReadonlyArray<{ id: AcademySurface; label: string }> = [
   { id: 'overview', label: 'Обзор' },

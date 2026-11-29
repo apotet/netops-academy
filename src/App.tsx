@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CLEAN_DEMO_SESSION,
+  DEMO_ENGINE,
   DEMO_LESSONS,
   PRESET_DEMO_SESSION,
+  createDemoSessionStore,
+  demoOptionId,
   evaluateDemoMastery,
+  fromDemoEngineSession,
+  toDemoEngineSession,
   type DemoSessionEvidence,
 } from './demo/ipDemoModule';
 import { MapWorkspace } from './components/MapWorkspace';
@@ -11,16 +16,26 @@ import { OverviewSection } from './components/OverviewSection';
 import { PracticeSection } from './components/PracticeSection';
 import { ProgressSection } from './components/ProgressSection';
 import { TextbookSection } from './components/TextbookSection';
-import { TopBar, type AcademySurface } from './components/TopBar';
+import { TopBar } from './components/TopBar';
+import {
+  navigateAcademy, readAcademyRoute, returnAcademy, writeAcademyRoute,
+  type AcademyFrame, type AcademyNavigationSpec, type AcademyRoute, type AcademySurface,
+} from './engine/navigation';
+import type { ModuleAction } from './engine/module';
 import { ACADEMY_NODES, CAREER_ROLES } from './topology';
 
 const THEME_STORAGE_KEY = 'netops-academy-theme-v2';
-const SESSION_STORAGE_KEY = 'netops-academy-demo-session-v2';
-
-interface ReturnContext {
-  readonly surface: AcademySurface;
-  readonly label: string;
-}
+const NAVIGATION: AcademyNavigationSpec = {
+  firstLesson: DEMO_LESSONS[0].id,
+  defaultNode: 'ip-addressing',
+  lessonIds: new Set(DEMO_ENGINE.lessons.keys()),
+  nodeIds: new Set(ACADEMY_NODES.map(item => item.id)),
+  roleIds: new Set(CAREER_ROLES.map(item => item.id)),
+};
+const demoStore = createDemoSessionStore({
+  getItem: key => window.localStorage.getItem(key),
+  setItem: (key, value) => window.localStorage.setItem(key, value),
+});
 
 function readInitialTheme(): boolean {
   try {
@@ -34,53 +49,44 @@ function readInitialTheme(): boolean {
 }
 
 function readInitialSession(): DemoSessionEvidence {
-  try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return CLEAN_DEMO_SESSION;
-    const parsed = JSON.parse(raw) as Partial<DemoSessionEvidence>;
-    if (!parsed || typeof parsed !== 'object') return CLEAN_DEMO_SESSION;
-    return {
-      readLessonIds: Array.isArray(parsed.readLessonIds) ? parsed.readLessonIds : [],
-      completedObjectiveIds: Array.isArray(parsed.completedObjectiveIds)
-        ? parsed.completedObjectiveIds
-        : [],
-      assessmentAnswers:
-        parsed.assessmentAnswers && typeof parsed.assessmentAnswers === 'object'
-          ? parsed.assessmentAnswers
-          : {},
-      assessmentSubmitted: Boolean(parsed.assessmentSubmitted),
-      isSimulatedPreset: Boolean(parsed.isSimulatedPreset),
-    };
-  } catch {
-    return CLEAN_DEMO_SESSION;
-  }
+  const loaded = demoStore.load();
+  return loaded.available ? fromDemoEngineSession(loaded.session) : CLEAN_DEMO_SESSION;
 }
 
-function readInitialSurface(): AcademySurface {
-  const hash = window.location.hash.replace('#', '');
-  if (
-    hash === 'overview' ||
-    hash === 'map' ||
-    hash === 'textbook' ||
-    hash === 'practice' ||
-    hash === 'progress'
-  ) {
-    return hash;
+function readRoute(): AcademyRoute {
+  return readAcademyRoute(window.location.hash, window.location.search, NAVIGATION);
+}
+
+function returnLabel(origin: AcademyFrame | undefined, destination: AcademySurface): string | null {
+  if (!origin) return null;
+  switch (origin.surface) {
+    case 'map': {
+      const node = ACADEMY_NODES.find(item => item.id === origin.nodeId)?.shortTitle ?? 'IP-адресация';
+      const role = CAREER_ROLES.find(item => item.id === origin.roleId)?.shortTitle;
+      return `Вернуться на карту (${destination === 'textbook' && role ? role : node})`;
+    }
+    case 'textbook': {
+      const code = DEMO_LESSONS.find(item => item.id === origin.lessonId)?.sectionCode ?? '§ 5.1';
+      return `Вернуться к учебнику (${code})`;
+    }
+    case 'practice':
+      return 'Вернуться в стенд практики';
+    case 'progress':
+      return destination === 'practice' ? 'Вернуться в реестр прогресса' : 'Вернуться к проверке и прогрессу';
+    case 'overview':
+      return 'Вернуться к обзору Академии';
   }
-  return 'overview';
 }
 
 export default function App() {
   const [dark, setDark] = useState<boolean>(readInitialTheme);
-  const [surface, setSurface] = useState<AcademySurface>(readInitialSurface);
-  const [selectedNodeId, setSelectedNodeId] = useState<string>('ip-addressing');
-  const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
-  const [activeLessonId, setActiveLessonId] = useState<string>(DEMO_LESSONS[0].id);
+  const [route, setRoute] = useState(readRoute);
+  const currentRoute = useRef(route);
+  const { surface, nodeId: selectedNodeId, roleId: selectedRoleId, lessonId: activeLessonId } = route;
   const [session, setSession] = useState<DemoSessionEvidence>(readInitialSession);
-  const [returnContext, setReturnContext] = useState<ReturnContext | null>(null);
   const [mapFullscreen, setMapFullscreen] = useState<boolean>(false);
-
   const mastery = useMemo(() => evaluateDemoMastery(session), [session]);
+  const sourceLabel = returnLabel(route.origins[0], surface);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -92,148 +98,75 @@ export default function App() {
   }, [dark]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-    } catch {
-      // Ignore storage restriction
-    }
-  }, [session]);
-
-  useEffect(() => {
-    const onHashChange = () => setSurface(readInitialSurface());
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    const onLocationChange = () => {
+      // Keep normal in-page skip-link navigation separate from Academy routes.
+      if (window.location.hash === '#academy-main') return;
+      const next = readRoute();
+      currentRoute.current = next;
+      setRoute(next);
+      if (next.surface !== 'map') setMapFullscreen(false);
+    };
+    const onProgress = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== demoStore.key) return;
+      const loaded = demoStore.load();
+      if (loaded.available) setSession(fromDemoEngineSession(loaded.session));
+    };
+    window.addEventListener('hashchange', onLocationChange);
+    window.addEventListener('popstate', onLocationChange);
+    window.addEventListener('storage', onProgress);
+    return () => {
+      window.removeEventListener('hashchange', onLocationChange);
+      window.removeEventListener('popstate', onLocationChange);
+      window.removeEventListener('storage', onProgress);
+    };
   }, []);
 
-  const navigate = (next: AcademySurface, origin?: ReturnContext | null) => {
-    setSurface(next);
-    if (origin !== undefined) {
-      setReturnContext(origin);
+  const commitRoute = (next: AcademyRoute, replace = false, scroll = false) => {
+    currentRoute.current = next;
+    setRoute(next);
+    if (next.surface !== 'map') setMapFullscreen(false);
+    const loc = window.location;
+    const destination = writeAcademyRoute(new URL(loc.href), next, NAVIGATION);
+    if (destination !== loc.pathname + loc.search + loc.hash) {
+      if (replace) window.history.replaceState(null, '', destination);
+      else window.history.pushState(null, '', destination);
     }
-    if (next !== 'map') {
-      setMapFullscreen(false);
-    }
-    if (window.location.hash !== `#${next}`) {
-      window.history.replaceState(null, '', `#${next}`);
-    }
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (scroll) window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const activeNodeTitle =
-    ACADEMY_NODES.find((item) => item.id === selectedNodeId)?.shortTitle ?? 'IP-адресация';
-  const activeRoleTitle =
-    CAREER_ROLES.find((item) => item.id === selectedRoleId)?.shortTitle ?? null;
-  const activeLessonCode =
-    DEMO_LESSONS.find((item) => item.id === activeLessonId)?.sectionCode ?? '§ 5.1';
+  const navigate = (next: AcademySurface, rememberOrigin = false, lessonId?: string) => {
+    commitRoute(navigateAcademy(currentRoute.current, next, NAVIGATION, { rememberOrigin, lessonId }), false, true);
+  };
+
+  const selectNode = (nodeId: string) => {
+    if (NAVIGATION.nodeIds.has(nodeId)) commitRoute({ ...currentRoute.current, nodeId }, true);
+  };
+  const selectRole = (roleId: string | null) => {
+    if (!roleId || NAVIGATION.roleIds.has(roleId)) commitRoute({ ...currentRoute.current, roleId }, true);
+  };
+  const selectLesson = (lessonId: string) => {
+    if (NAVIGATION.lessonIds.has(lessonId)) commitRoute({ ...currentRoute.current, lessonId });
+  };
 
   const handleOpenMap = (roleId?: string) => {
-    if (roleId) setSelectedRoleId(roleId);
-    navigate('map', null);
+    const current = currentRoute.current;
+    const from = roleId && NAVIGATION.roleIds.has(roleId) ? { ...current, roleId } : current;
+    commitRoute(navigateAcademy(from, 'map', NAVIGATION), false, true);
   };
 
-  const handleOpenTextbook = (lessonId?: string) => {
-    if (lessonId) setActiveLessonId(lessonId);
-    const origin: ReturnContext =
-      surface === 'map'
-        ? {
-            surface: 'map',
-            label: activeRoleTitle
-              ? `Вернуться на карту (${activeRoleTitle})`
-              : `Вернуться на карту (${activeNodeTitle})`,
-          }
-        : surface === 'practice'
-          ? { surface: 'practice', label: 'Вернуться в стенд практики' }
-          : surface === 'progress'
-            ? { surface: 'progress', label: 'Вернуться к проверке и прогрессу' }
-            : { surface: 'overview', label: 'Вернуться к обзору Академии' };
-    navigate('textbook', origin);
-  };
+  const handleOpenTextbook = (lessonId?: string) => navigate('textbook', true, lessonId);
+  const handleOpenPractice = () => navigate('practice', true);
+  const handleOpenProgress = () => navigate('progress', true);
+  const handleReturn = () => commitRoute(returnAcademy(currentRoute.current, NAVIGATION), false, true);
 
-  const handleOpenPractice = () => {
-    const origin: ReturnContext =
-      surface === 'textbook'
-        ? { surface: 'textbook', label: `Вернуться к учебнику (${activeLessonCode})` }
-        : surface === 'map'
-          ? { surface: 'map', label: `Вернуться на карту (${activeNodeTitle})` }
-          : surface === 'progress'
-            ? { surface: 'progress', label: 'Вернуться в реестр прогресса' }
-            : { surface: 'overview', label: 'Вернуться к обзору Академии' };
-    navigate('practice', origin);
+  const updateSession = (action: ModuleAction) => {
+    // Persist first. No React effect writes a fallback after a read/storage error.
+    const result = demoStore.dispatch(action);
+    if (result.session) setSession(fromDemoEngineSession(result.session));
   };
-
-  const handleOpenProgress = () => {
-    const origin: ReturnContext =
-      surface === 'practice'
-        ? { surface: 'practice', label: 'Вернуться в стенд практики' }
-        : surface === 'textbook'
-          ? { surface: 'textbook', label: `Вернуться к учебнику (${activeLessonCode})` }
-          : surface === 'map'
-            ? { surface: 'map', label: `Вернуться на карту (${activeNodeTitle})` }
-            : { surface: 'overview', label: 'Вернуться к обзору Академии' };
-    navigate('progress', origin);
-  };
-
-  const handleReturn = () => {
-    const target = returnContext?.surface ?? 'map';
-    navigate(target, null);
-  };
-
-  const handleToggleLessonRead = (lessonId: string) => {
-    setSession((prev) => {
-      const exists = prev.readLessonIds.includes(lessonId);
-      return {
-        ...prev,
-        isSimulatedPreset: false,
-        readLessonIds: exists
-          ? prev.readLessonIds.filter((id) => id !== lessonId)
-          : [...prev.readLessonIds, lessonId],
-      };
-    });
-  };
-
-  const handleCompleteObjective = (objectiveId: string) => {
-    setSession((prev) =>
-      prev.completedObjectiveIds.includes(objectiveId)
-        ? prev
-        : {
-            ...prev,
-            isSimulatedPreset: false,
-            completedObjectiveIds: [...prev.completedObjectiveIds, objectiveId],
-          },
-    );
-  };
-
-  const handleResetObjectives = () => {
-    setSession((prev) => ({
-      ...prev,
-      isSimulatedPreset: false,
-      completedObjectiveIds: [],
-    }));
-  };
-
-  const handleAnswerQuestion = (questionId: string, optionIndex: number) => {
-    setSession((prev) => ({
-      ...prev,
-      isSimulatedPreset: false,
-      assessmentAnswers: { ...prev.assessmentAnswers, [questionId]: optionIndex },
-    }));
-  };
-
-  const handleSubmitAssessment = () => {
-    setSession((prev) => ({
-      ...prev,
-      isSimulatedPreset: false,
-      assessmentSubmitted: true,
-    }));
-  };
-
-  const handleResetAssessment = () => {
-    setSession((prev) => ({
-      ...prev,
-      isSimulatedPreset: false,
-      assessmentAnswers: {},
-      assessmentSubmitted: false,
-    }));
+  const handleAnswerQuestion = (id: string, optionIndex: number) => {
+    const optionId = demoOptionId(id, optionIndex);
+    if (optionId) updateSession({ type: 'answer', id, optionId });
   };
 
   return (
@@ -242,7 +175,13 @@ export default function App() {
       data-theme={dark ? 'dark' : 'light'}
       data-fullscreen={mapFullscreen ? 'true' : 'false'}
     >
-      <a className="skip-link" href="#academy-main">
+      <a className="skip-link" href="#academy-main" onClick={event => {
+        const target = document.getElementById('academy-main');
+        if (!target) return;
+        event.preventDefault();
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'start' });
+      }}>
         Перейти к основному содержанию
       </a>
 
@@ -250,12 +189,12 @@ export default function App() {
         <TopBar
           surface={surface}
           dark={dark}
-          onNavigate={(next) => navigate(next, null)}
+          onNavigate={(next) => navigate(next)}
           onToggleTheme={() => setDark((prev) => !prev)}
         />
       )}
 
-      <main id="academy-main" className="academy-main">
+      <main id="academy-main" className="academy-main" tabIndex={-1}>
         {surface === 'overview' && (
           <OverviewSection
             activeRoleId={selectedRoleId}
@@ -274,8 +213,8 @@ export default function App() {
             selectedNodeId={selectedNodeId}
             selectedRoleId={selectedRoleId}
             demoIpStage={mastery.honestStage}
-            onSelectNode={setSelectedNodeId}
-            onSelectRole={setSelectedRoleId}
+            onSelectNode={selectNode}
+            onSelectRole={selectRole}
             onOpenDemoTextbook={() => handleOpenTextbook()}
             onOpenDemoPractice={handleOpenPractice}
             onOpenProgress={handleOpenProgress}
@@ -288,9 +227,9 @@ export default function App() {
             activeLessonId={activeLessonId}
             readLessonIds={session.readLessonIds}
             honestStage={mastery.honestStage}
-            returnLabel={returnContext?.label ?? null}
-            onSelectLesson={setActiveLessonId}
-            onToggleLessonRead={handleToggleLessonRead}
+            returnLabel={sourceLabel}
+            onSelectLesson={selectLesson}
+            onToggleLessonRead={(id) => updateSession({ type: 'toggle-lesson', id })}
             onReturnToOrigin={handleReturn}
             onOpenPractice={handleOpenPractice}
             onOpenVerification={handleOpenProgress}
@@ -301,9 +240,9 @@ export default function App() {
           <PracticeSection
             completedObjectiveIds={session.completedObjectiveIds}
             honestStage={mastery.honestStage}
-            returnLabel={returnContext?.label ?? null}
-            onCompleteObjective={handleCompleteObjective}
-            onResetObjectives={handleResetObjectives}
+            returnLabel={sourceLabel}
+            onCompleteObjective={(id) => updateSession({ type: 'complete-objective', id })}
+            onResetObjectives={() => updateSession({ type: 'reset-objectives' })}
             onReturnToOrigin={handleReturn}
             onOpenTextbookSection={(lessonId) => handleOpenTextbook(lessonId)}
             onOpenVerification={handleOpenProgress}
@@ -317,18 +256,20 @@ export default function App() {
             contractStatus={mastery.contractStatus}
             correctCount={mastery.correctCount}
             assessmentPassed={mastery.assessmentPassed}
-            returnLabel={returnContext?.label ?? null}
+            returnLabel={sourceLabel}
             onAnswerQuestion={handleAnswerQuestion}
-            onSubmitAssessment={handleSubmitAssessment}
-            onResetAssessment={handleResetAssessment}
-            onApplyCleanStart={() => setSession(CLEAN_DEMO_SESSION)}
-            onApplyDemoPreset={() => setSession(PRESET_DEMO_SESSION)}
+            onSubmitAssessment={() => updateSession({ type: 'submit' })}
+            onResetAssessment={() => updateSession({ type: 'reset-assessment' })}
+            onApplyCleanStart={() => updateSession({ type: 'reset-all' })}
+            onApplyDemoPreset={() =>
+              updateSession({ type: 'apply-demo-preset', session: toDemoEngineSession(PRESET_DEMO_SESSION) })
+            }
             onReturnToOrigin={handleReturn}
             onOpenTextbookSection={(lessonId) => handleOpenTextbook(lessonId)}
             onOpenPractice={handleOpenPractice}
             onSelectDirectionOnMap={(directionId) => {
-              setSelectedNodeId(directionId);
-              navigate('map', null);
+              if (!NAVIGATION.nodeIds.has(directionId)) return;
+              commitRoute(navigateAcademy({ ...currentRoute.current, nodeId: directionId }, 'map', NAVIGATION), false, true);
             }}
           />
         )}

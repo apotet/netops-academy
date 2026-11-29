@@ -1,6 +1,5 @@
 import {
   CONTRACT_SCHEMA_VERSION,
-  moduleStatus,
   validateCatalog,
   type Assessment,
   type Catalog,
@@ -9,6 +8,8 @@ import {
   type ModuleProgress,
   type Practice,
 } from '../contracts/index.ts';
+import { createModuleEngine, type ModuleSession } from '../engine/module.ts';
+import { createModuleSessionStore, objectRecord, onlyStrings, type ModuleStorageCodec, type StoragePort } from '../engine/storage.ts';
 
 /**
  * Isolated demonstration module for NET-05 (IP-адресация).
@@ -336,57 +337,89 @@ export const PRESET_DEMO_SESSION: DemoSessionEvidence = {
 
 export type HonestMasteryStage = 'Не начато' | 'Изучено' | 'Практика' | 'Подтверждено';
 
-export function buildDemoModuleProgress(session: DemoSessionEvidence): ModuleProgress {
-  const evaluatedQuestionIds = session.assessmentSubmitted
-    ? DEMO_ASSESSMENT_QUESTIONS.filter((q) => typeof session.assessmentAnswers[q.id] === 'number').map((q) => q.id)
-    : [];
-  const correctQuestionIds = session.assessmentSubmitted
-    ? DEMO_ASSESSMENT_QUESTIONS.filter((q) => session.assessmentAnswers[q.id] === q.correctIndex).map((q) => q.id)
-    : [];
+/** The existing demo bank's v1 display order is also legacy answer order.
+ * A future changed bank gets a new assessment revision and the versioned store, not this adapter.
+ */
+export const DEMO_ENGINE = createModuleEngine(DEMO_CATALOG, DEMO_COURSE, DEMO_MODULE, {
+  kind: 'demo',
+  bank: {
+    key: DEMO_ASSESSMENT.bankKey,
+    items: DEMO_ASSESSMENT_QUESTIONS.map(question => {
+      const optionIds = question.options.map((_option, index) => `choice-${index + 1}`);
+      return { id: question.id, optionIds, correctOptionId: optionIds[question.correctIndex] };
+    }),
+  },
+});
 
-  return {
-    course: { id: DEMO_COURSE.id, revision: DEMO_COURSE.revision },
-    module: { id: DEMO_MODULE.id, revision: DEMO_MODULE.revision },
-    completedLessons: DEMO_LESSONS.filter((l) => session.readLessonIds.includes(l.id)).map((l) => ({
-      id: l.id,
-      revision: l.revision,
-    })),
-    practice: {
-      practice: { id: DEMO_PRACTICE.id, revision: DEMO_PRACTICE.revision },
-      completedObjectiveIds: [...session.completedObjectiveIds],
+export function demoOptionId(id: string, optionIndex: number): string | undefined {
+  return Number.isSafeInteger(optionIndex) && optionIndex >= 0
+    ? DEMO_ENGINE.questions.get(id)?.optionIds[optionIndex] : undefined;
+}
+
+export function toDemoEngineSession(value: DemoSessionEvidence): ModuleSession {
+  const assessmentAnswers: Record<string, string> = {};
+  for (const [question, index] of Object.entries(value.assessmentAnswers)) {
+    const option = demoOptionId(question, index);
+    if (option) assessmentAnswers[question] = option;
+  }
+  return DEMO_ENGINE.normalize({ ...value, assessmentAnswers });
+}
+
+export function fromDemoEngineSession(value: ModuleSession): DemoSessionEvidence {
+  const assessmentAnswers: Record<string, number> = {};
+  for (const [id, option] of Object.entries(value.assessmentAnswers)) {
+    const index = DEMO_ENGINE.questions.get(id)?.optionIds.indexOf(option) ?? -1;
+    if (index > -1) assessmentAnswers[id] = index;
+  }
+  return { ...value, assessmentAnswers };
+}
+
+// Preserve the published build's exact storage shape. This is the only storage
+// source for the unchanged demo, so reads/writes work in either deployment,
+// and a failed write has no partial migration to recover.
+export const DEMO_SESSION_STORAGE_KEY = 'netops-academy-demo-session-v2';
+const demoLegacyVersion =
+  'demo/demo-course-net05.1/demo-module-net05-core.1/l.demo-net05-l1.1/l.demo-net05-l2.1/l.demo-net05-l3.1/l.demo-net05-l4.1/p.demo-practice-net05.1/a.demo-assessment-net05.1';
+
+export function createDemoSessionStore(storage: StoragePort) {
+  const codec: ModuleStorageCodec = {
+    versionKey: demoLegacyVersion,
+    key: DEMO_SESSION_STORAGE_KEY,
+    decode(raw) {
+      const value: unknown = JSON.parse(raw);
+      if (!objectRecord(value) || !onlyStrings(value.readLessonIds) || !onlyStrings(value.completedObjectiveIds) ||
+        !objectRecord(value.assessmentAnswers) || !Object.values(value.assessmentAnswers).every(Number.isSafeInteger) ||
+        typeof value.assessmentSubmitted !== 'boolean' || typeof value.isSimulatedPreset !== 'boolean') {
+        throw new Error('Unrecognized legacy demo progress; keeping the raw record unchanged');
+      }
+      return toDemoEngineSession({
+        readLessonIds: value.readLessonIds,
+        completedObjectiveIds: value.completedObjectiveIds,
+        assessmentAnswers: value.assessmentAnswers as Record<string, number>,
+        assessmentSubmitted: value.assessmentSubmitted,
+        isSimulatedPreset: value.isSimulatedPreset,
+      });
     },
-    assessment: {
-      assessment: { id: DEMO_ASSESSMENT.id, revision: DEMO_ASSESSMENT.revision },
-      evaluatedQuestionIds,
-      correctQuestionIds,
-    },
+    encode: state => JSON.stringify(fromDemoEngineSession(state)),
   };
+  return createModuleSessionStore(storage, DEMO_ENGINE, { codec });
+}
+
+export function buildDemoModuleProgress(session: DemoSessionEvidence): ModuleProgress {
+  return DEMO_ENGINE.evaluate(toDemoEngineSession(session)).progress;
 }
 
 export function evaluateDemoMastery(session: DemoSessionEvidence): {
-  contractStatus: ReturnType<typeof moduleStatus>;
+  contractStatus: ReturnType<typeof DEMO_ENGINE.evaluate>['contractStatus'];
   honestStage: HonestMasteryStage;
   correctCount: number;
   assessmentPassed: boolean;
 } {
-  const progress = buildDemoModuleProgress(session);
-  const contractStatus = moduleStatus(DEMO_CATALOG, DEMO_COURSE, DEMO_MODULE, progress);
-  const correctCount = session.assessmentSubmitted
-    ? DEMO_ASSESSMENT_QUESTIONS.filter((q) => session.assessmentAnswers[q.id] === q.correctIndex).length
-    : 0;
-  const assessmentPassed =
-    session.assessmentSubmitted &&
-    Object.keys(session.assessmentAnswers).length === DEMO_ASSESSMENT_QUESTIONS.length &&
-    correctCount >= DEMO_ASSESSMENT.passingCorrect;
-
+  const normalized = toDemoEngineSession(session);
+  const { contractStatus, correctCount, assessmentPassed } = DEMO_ENGINE.evaluate(normalized);
   let honestStage: HonestMasteryStage = 'Не начато';
-  if (contractStatus === 'completed') {
-    honestStage = 'Подтверждено';
-  } else if (session.completedObjectiveIds.length > 0 || session.assessmentSubmitted) {
-    honestStage = 'Практика';
-  } else if (session.readLessonIds.length > 0) {
-    honestStage = 'Изучено';
-  }
-
+  if (contractStatus === 'completed') honestStage = 'Подтверждено';
+  else if (normalized.completedObjectiveIds.length > 0 || normalized.assessmentSubmitted) honestStage = 'Практика';
+  else if (normalized.readLessonIds.length > 0) honestStage = 'Изучено';
   return { contractStatus, honestStage, correctCount, assessmentPassed };
 }
