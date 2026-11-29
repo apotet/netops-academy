@@ -67,6 +67,12 @@ export function readAcademyRoute(hash: string, search: string, spec: AcademyNavi
   return { ...main, origins };
 }
 
+// Shared by legacy and versioned navigation; the caller supplies the static app path.
+export function academyPathHref(pathname: string, params: URLSearchParams, surface: AcademySurface): string {
+  const query = params.toString();
+  return `${pathname}${query ? '?' + query : ''}#${surface}`;
+}
+
 export function writeAcademyRoute(url: URL, route: AcademyRoute, spec: AcademyNavigationSpec): string {
   const params = new URLSearchParams(url.search);
   for (const key of ['lesson', 'node', 'role', 'from']) params.delete(key);
@@ -74,8 +80,7 @@ export function writeAcademyRoute(url: URL, route: AcademyRoute, spec: AcademyNa
   if (route.nodeId !== spec.defaultNode && spec.nodeIds.has(route.nodeId)) params.set('node', route.nodeId);
   if (route.roleId && spec.roleIds.has(route.roleId)) params.set('role', route.roleId);
   for (const origin of route.origins.slice(0, originsLimit)) params.append('from', encodeOrigin(origin));
-  const query = params.toString();
-  return `${url.pathname}${query ? '?' + query : ''}#${route.surface}`;
+  return academyPathHref(url.pathname, params, route.surface);
 }
 
 export function navigateAcademy(
