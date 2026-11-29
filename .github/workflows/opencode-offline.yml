@@ -1,0 +1,31 @@
+name: OpenCode offline verification
+on:
+  pull_request:
+    paths: ['scripts/opencode_*', 'tests/*opencode*', '.github/workflows/opencode-*.yml']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PYTHONDONTWRITEBYTECODE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test trusted runner policy without secrets or model
+        run: |
+          python3 -m unittest discover -s tests -p 'test_opencode*.py'
+          node tests/opencode_control.test.cjs
+      - name: Credential-free dry-run on exact detached checkout
+        run: |
+          python3 scripts/opencode_audit.py --repo "$GITHUB_WORKSPACE" --expected-sha "$GITHUB_SHA" --expected-repository "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/opencode-dry-run"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opencode-offline-${{ github.run_id }}
+          path: ${{ runner.temp }}/opencode-dry-run/
