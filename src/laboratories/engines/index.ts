@@ -5,6 +5,7 @@ import { createCodeLabPrototypeRegistry } from './code-lab/index.ts';
 import { createCodeInventoryRegistry } from './code-lab/inventory.ts';
 import { createLinuxLabPermissionsRegistry, createLinuxLabPrototypeRegistry } from './linux-lab/index.ts';
 import { createLinuxLabTraversalRegistry } from './linux-lab/traversal.ts';
+import { createLinuxLabReportConsoleRegistry } from './linux-lab/filesystem.ts';
 import { createNetworkBuilderPrototypeRegistry } from './network-builder/index.ts';
 import { createNetworkCliPrototypeRegistry, createNetworkCliTrunkRegistry } from './network-cli/index.ts';
 import { createPacketLabPrototypeRegistry } from './packet-lab/index.ts';
@@ -21,6 +22,10 @@ export {
   createLinuxLabPermissionsRegistry, createLinuxLabPrototypeRegistry,
 } from './linux-lab/index.ts';
 export { LINUX_LAB_TRAVERSAL_ENTRIES, LINUX_LAB_TRAVERSAL_REF, createLinuxLabTraversalRegistry } from './linux-lab/traversal.ts';
+export {
+  createLinuxLabReportConsoleRegistry, LINUX_LAB_COMMAND_LIMIT, LINUX_LAB_REPORT_CONSOLE_REF, runLinuxLabCommand,
+} from './linux-lab/filesystem.ts';
+export type { LinuxLabConsoleResult } from './linux-lab/filesystem.ts';
 export {
   NETWORK_BUILDER_PROTOTYPE_REF, createNetworkBuilderPrototypeRegistry,
 } from './network-builder/index.ts';
@@ -40,7 +45,7 @@ export interface PrototypeLabLaunch extends LabLaunch {
 export function createAcademyPrototypeLabRegistry() {
   const staticLanes = [
     createNetworkCliPrototypeRegistry(), createNetworkCliTrunkRegistry(),
-    createLinuxLabPrototypeRegistry(), createLinuxLabPermissionsRegistry(), createLinuxLabTraversalRegistry(),
+    createLinuxLabPrototypeRegistry(), createLinuxLabPermissionsRegistry(), createLinuxLabTraversalRegistry(), createLinuxLabReportConsoleRegistry(),
     createPacketLabPrototypeRegistry(), createCodeLabPrototypeRegistry(), createCodeInventoryRegistry(),
     createCloudLabPrototypeRegistry(), createCloudLabAccessRegistry(),
   ];

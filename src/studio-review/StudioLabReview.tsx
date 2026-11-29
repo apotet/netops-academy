@@ -6,6 +6,8 @@ import {
   LINUX_LAB_TRAVERSAL_ENTRIES, LINUX_LAB_TRAVERSAL_REF, NETWORK_CLI_TRUNK_REF, getCodeInventoryFixture, getCodeLabPrototypeFixture, readPacketLabFilteredTrace, readPacketLabObservation,
 } from '../laboratories/engines/index.ts';
 import { builderChoices, isBuilderScenario, staticChoices } from './fixture-actions.ts';
+import { LinuxLabConsole } from './LinuxLabConsole.tsx';
+import { LINUX_LAB_REPORT_CONSOLE_REF, runLinuxLabCommand } from '../laboratories/engines/linux-lab/filesystem.ts';
 import './studio-lab-review.css';
 
 const REVIEW_KEY = 'academy-lab-review';
@@ -150,6 +152,15 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
       setNotice('Состояние сценария обновлено.');
     } catch { setNotice('Действие не принято. Состояние не изменилось.'); }
   };
+  const runLinux = (line: string) => {
+    const current = opened.current;
+    if (!current || current.mode !== 'static' || scenario.id !== LINUX_LAB_REPORT_CONSOLE_REF.id) return;
+    try {
+      const result = runLinuxLabCommand(current.session, line);
+      read(current);
+      return result;
+    } catch { setNotice('Учебный терминал недоступен для этой попытки.'); }
+  };
   const edit = (action: typeof builderChoices[number][1]) => {
     const current = opened.current;
     if (!current || current.mode !== 'builder') return;
@@ -195,6 +206,8 @@ function ReviewRun({ scenario, origin, navigationSpec }: {
       </>}
       {scenario.id === PACKET_LAB_PROTOTYPE_REF.id && <PacketTrace key={snapshot.resetIndex} topology={scenario.topology} />}
       {scenario.id === NETWORK_CLI_TRUNK_REF.id && <TrunkReport snapshot={snapshot} />}
+      {scenario.id === LINUX_LAB_REPORT_CONSOLE_REF.id && typeof snapshot.state.cwd === 'string' &&
+        <LinuxLabConsole key={snapshot.attemptId + ':' + snapshot.resetIndex} cwd={snapshot.state.cwd} run={runLinux} />}
       {scenario.id === LINUX_LAB_TRAVERSAL_REF.id && <>
         <p>Пользователь знает имя файла, но открыть его не может. Определи, на каком участке пути не хватает разрешения.</p>
         <ol aria-label="Учебный путь и эффективные права">{LINUX_LAB_TRAVERSAL_ENTRIES.map(entry =>
