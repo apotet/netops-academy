@@ -1,5 +1,7 @@
 import { sameRef, type ContractRef } from '../../contracts/index.ts';
 import { validLabRef, type LabLaunch } from '../core/index.ts';
+import { groupAcademyPracticeCatalog } from './catalog.ts';
+import { inspectPracticeOutcome } from '../core/practice-receipt.ts';
 import { createCloudLabAccessRegistry, createCloudLabPrototypeRegistry } from './cloud-lab/index.ts';
 import { createCodeLabPrototypeRegistry } from './code-lab/index.ts';
 import { createCodeInventoryRegistry } from './code-lab/inventory.ts';
@@ -63,8 +65,13 @@ export function createAcademyPrototypeLabRegistry() {
     });
   }
   for (const { scenario } of builder.list()) bind(scenario, { mode: 'builder' });
+  type Open = { readonly mode: 'builder'; readonly session: ReturnType<typeof builder.open> } |
+    { readonly mode: 'static'; readonly session: ReturnType<typeof staticLanes[number]['open']> };
+  const issued = new WeakMap<Open, () => ReturnType<typeof inspectPracticeOutcome>>();
+  const list = () => [...staticLanes.flatMap(lane => lane.list()), ...builder.list()];
   return Object.freeze({
-    list: () => [...staticLanes.flatMap(lane => lane.list()), ...builder.list()],
+    list,
+    catalog: () => groupAcademyPracticeCatalog(list().map(({ scenario }) => scenario)),
     builderView: builder.view,
     open(launch: PrototypeLabLaunch) {
       if (!launch?.scenario || !validLabRef(launch.scenario)) throw new Error('Invalid prototype scenario identity');
@@ -73,9 +80,24 @@ export function createAcademyPrototypeLabRegistry() {
       const liveTopology = target.mode === 'builder' ? builder.view.currentRef() : target.topology;
       if (!launch.expectedTopology || !validLabRef(launch.expectedTopology) ||
           !sameRef(launch.expectedTopology, liveTopology)) throw new Error('Prototype topology revision conflict');
-      return target.mode === 'builder'
-        ? { mode: 'builder' as const, session: builder.open(launch) }
-        : { mode: 'static' as const, session: target.lane.open(launch) };
+      const lane = target.mode === 'builder' ? builder : target.lane;
+      const descriptor = lane.list().find(item => sameRef(item.scenario, launch.scenario));
+      if (!descriptor) throw new Error('Missing prototype scenario identity');
+      const opened: Open = target.mode === 'builder'
+        ? Object.freeze({ mode: 'builder', session: builder.open(launch) })
+        : Object.freeze({ mode: 'static', session: target.lane.open(launch) });
+      if (launch.snapshot === undefined) {
+        // Capture bound methods now: replacing a public method on a returned session
+        // cannot inject a caller-built outcome or snapshot into the receipt channel.
+        const snapshot = opened.session.snapshot.bind(opened.session);
+        const check = opened.session.check.bind(opened.session);
+        const { scenario, adapter } = descriptor;
+        issued.set(opened, () => inspectPracticeOutcome(scenario, adapter, snapshot(), check()));
+      }
+      return opened;
+    },
+    inspectPractice(opened: Open) {
+      return issued.get(opened)?.();
     },
   });
 }

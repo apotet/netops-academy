@@ -1,6 +1,6 @@
-import { DEMO_CATALOG, DEMO_COURSE, DEMO_MODULE, DEMO_PRACTICE } from '../demo/ipDemoModule.ts';
+import { DEMO_CATALOG, DEMO_COURSE, DEMO_MODULE } from '../demo/ipDemoModule.ts';
 import type { ContractRef } from '../contracts/types.ts';
-import { createCurrentCanonicalIndex } from '../registry/current.ts';
+import { createCurrentCanonicalIndex, STUDIO_DEMO_PRACTICE } from '../registry/current.ts';
 import { createAcademyResourceNavigation, type AcademyResourceTarget } from './resource-navigation.ts';
 
 const TARGET = 'academy-target';
@@ -14,7 +14,7 @@ export function createStudioResourceBridge(basePath: string) {
   const module = ref(DEMO_MODULE);
   const lessons = new Map(DEMO_MODULE.lessons.map(lesson =>
     [lesson.id, { kind: 'lesson', course, module, activity: ref(lesson) }] as const));
-  const practice = { kind: 'practice', course, module, activity: ref(DEMO_PRACTICE) } as const;
+  const practice = { kind: 'practice', course, module, activity: ref(STUDIO_DEMO_PRACTICE) } as const;
   const mounted = [...lessons.values(), practice];
   const registry = createCurrentCanonicalIndex();
   for (const item of [
