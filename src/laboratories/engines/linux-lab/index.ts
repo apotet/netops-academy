@@ -92,3 +92,5 @@ const adapter: LabAdapter<LinuxState, LinuxAction> = {
 export function createLinuxLabPrototypeRegistry() {
   return createLabRegistry([defineLabScenario(lab, adapter)]);
 }
+
+export { createLinuxLabPermissionsRegistry, LINUX_LAB_PERMISSIONS_REF } from './permissions.ts';
