@@ -1,0 +1,76 @@
+import { sameRef, type ContractRef } from '../../contracts/index.ts';
+import { validLabRef, type LabLaunch } from '../core/index.ts';
+import { createCloudLabPrototypeRegistry } from './cloud-lab/index.ts';
+import { createCodeLabPrototypeRegistry } from './code-lab/index.ts';
+import { createLinuxLabPermissionsRegistry, createLinuxLabPrototypeRegistry } from './linux-lab/index.ts';
+import { createNetworkBuilderPrototypeRegistry } from './network-builder/index.ts';
+import { createNetworkCliPrototypeRegistry, createNetworkCliTrunkRegistry } from './network-cli/index.ts';
+import { createPacketLabPrototypeRegistry } from './packet-lab/index.ts';
+
+export {
+  CLOUD_LAB_PROTOTYPE_REF, createCloudLabPrototypeRegistry,
+} from './cloud-lab/index.ts';
+export {
+  CODE_LAB_PROTOTYPE_REF, createCodeLabPrototypeRegistry, getCodeLabPrototypeFixture,
+} from './code-lab/index.ts';
+export {
+  LINUX_LAB_PERMISSIONS_REF, LINUX_LAB_PROTOTYPE_REF,
+  createLinuxLabPermissionsRegistry, createLinuxLabPrototypeRegistry,
+} from './linux-lab/index.ts';
+export {
+  NETWORK_BUILDER_PROTOTYPE_REF, createNetworkBuilderPrototypeRegistry,
+} from './network-builder/index.ts';
+export {
+  NETWORK_CLI_PROTOTYPE_REF, NETWORK_CLI_TRUNK_REF,
+  createNetworkCliPrototypeRegistry, createNetworkCliTrunkRegistry,
+} from './network-cli/index.ts';
+export {
+  PACKET_LAB_PROTOTYPE_REF, createPacketLabPrototypeRegistry, readPacketLabObservation,
+} from './packet-lab/index.ts';
+
+export interface PrototypeLabLaunch extends LabLaunch {
+  readonly expectedTopology: ContractRef;
+}
+
+/** Explicit opt-in fixture entry point. No catalog, app, mastery, or durable storage registration. */
+export function createAcademyPrototypeLabRegistry() {
+  const staticLanes = [
+    createNetworkCliPrototypeRegistry(), createNetworkCliTrunkRegistry(),
+    createLinuxLabPrototypeRegistry(), createLinuxLabPermissionsRegistry(),
+    createPacketLabPrototypeRegistry(), createCodeLabPrototypeRegistry(), createCloudLabPrototypeRegistry(),
+  ];
+  const builder = createNetworkBuilderPrototypeRegistry();
+  // A registry instance owns a disposable Builder graph. Every list reads the current revision;
+  // identities of static fixtures are pinned at construction and their mutable state is per session.
+  const routes = new Map<string,
+    { readonly mode: 'static'; readonly lane: typeof staticLanes[number]; readonly topology: ContractRef }
+    | { readonly mode: 'builder' }
+  >();
+  const key = ({ id, revision }: ContractRef) => id + '@' + revision;
+  function bind(scenario: ContractRef, route: NonNullable<ReturnType<typeof routes.get>>) {
+    const id = key(scenario);
+    if (routes.has(id)) throw new Error('Duplicate prototype scenario version');
+    routes.set(id, route);
+  }
+  for (const lane of staticLanes) {
+    for (const { scenario } of lane.list()) bind(scenario, {
+      mode: 'static', lane, topology: { id: scenario.topology.id, revision: scenario.topology.revision },
+    });
+  }
+  for (const { scenario } of builder.list()) bind(scenario, { mode: 'builder' });
+  return Object.freeze({
+    list: () => [...staticLanes.flatMap(lane => lane.list()), ...builder.list()],
+    builderView: builder.view,
+    open(launch: PrototypeLabLaunch) {
+      if (!launch?.scenario || !validLabRef(launch.scenario)) throw new Error('Invalid prototype scenario identity');
+      const target = routes.get(key(launch.scenario));
+      if (!target) throw new Error('Unknown prototype scenario version');
+      const liveTopology = target.mode === 'builder' ? builder.view.currentRef() : target.topology;
+      if (!launch.expectedTopology || !validLabRef(launch.expectedTopology) ||
+          !sameRef(launch.expectedTopology, liveTopology)) throw new Error('Prototype topology revision conflict');
+      return target.mode === 'builder'
+        ? { mode: 'builder' as const, session: builder.open(launch) }
+        : { mode: 'static' as const, session: target.lane.open(launch) };
+    },
+  });
+}
