@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createModuleEngine } from '../src/engine/module.ts';
 import { createModuleSessionStore, progressKey } from '../src/engine/storage.ts';
 import { createProgressJournal } from '../src/engine/progress-journal.ts';
 
 const ref = (id, revision = 1) => ({ id, revision });
-function engine(revision, activityRevision = 1) {
+function engine(revision, activityRevision = 1, correctOptionId = 'a') {
   const lessons = ['alpha', 'beta', 'gamma'].map(id => ({ ...ref(id, activityRevision), contentKey: id }));
   const practice = { ...ref('lab', activityRevision), runner: 'simulator', scenarioKey: 'lab', objectives: ['goal'] };
   const bank = { key: 'sample', items: Array.from({length: 5}, (_, index) =>
-    ({ id: 'question-' + (index + 1), optionIds: ['a', 'b'], correctOptionId: 'a' })) };
+    ({ id: 'question-' + (index + 1), optionIds: ['a', 'b'], correctOptionId })) };
   const assessment = {
     ...ref('test', activityRevision), bankKey: bank.key, passingCorrect: 4, questionIds: bank.items.map(q => q.id),
   };
@@ -334,4 +335,143 @@ test('draft and submitted exact assessment survive module upgrades and rollback,
   assert.deepEqual(read(incompatible).assessmentAnswers,{});
   assert.equal(read(incompatible).assessmentSubmitted,false);
   assert.equal(incompatible.history().events.length,6);
+});
+
+const recoveryTarget = (journal, revision, quarantineId = 'review-1') =>
+  ({ scope:journal.scope, versionKey:engine(revision).versionKey, quarantineId });
+const digestArchive = copy => createHash('sha256').update(JSON.stringify(copy)).digest('hex');
+const quarantined = s => [...s.bytes].filter(([key])=>key.startsWith('netops-academy-recovery-quarantine-v1:'));
+
+test('read-only recovery export preserves original opaque strings and the diagnostic, not a filtered replay', async () => {
+  const { s, make } = scenario();
+  const prior = engine(1);
+  const j = make(3,1,{legacy:[{engine:prior}]});
+  const originalLegacy = '"opaque damaged legacy"  \r\n';
+  const unknownReset = '{"schema":1,"id":"future-reset","ordinal":9,"action":{"kind":"clear-future"}}  \n';
+  const malformed = '\uD800\r\n';
+  s.setItem(progressKey(prior),originalLegacy);
+  s.setItem(j.scope+'e:future-reset',unknownReset);
+  s.setItem(j.scope+'e:opaque',malformed);
+  s.setItem('other-module','not selected');
+  const before = [...s.bytes];
+  const result = await j.exportRecovery();
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.archive.rows,[
+    [j.scope+'e:future-reset',unknownReset], [j.scope+'e:opaque',malformed], [progressKey(prior),originalLegacy],
+  ]);
+  assert.deepEqual(result.archive.diagnosis,{available:false,issue:'legacy',key:progressKey(prior)});
+  assert.equal(result.sha256,digestArchive(result.archive));
+  assert.deepEqual(await j.restoreQuarantine(recoveryTarget(j,3),result.archive,result.sha256),{ok:false,reason:'invalid-copy'});
+  assert.deepEqual([...s.bytes],before);
+});
+
+test('vetted old copy goes only into a complete separate quarantine and never crosses a later or unknown live reset', async () => {
+  const { s, make }=scenario(), j=make(3);
+  toggle(j,'alpha');
+  const copy=await j.exportRecovery();
+  assert.equal(copy.ok,true);
+  assert.deepEqual(copy.archive.diagnosis,{available:true});
+  assert.equal(j.dispatch({type:'reset-all'}).saved,true);
+  s.setItem(j.scope+'e:future-reset','{"schema":1,"id":"future-reset","ordinal":3,"action":{"kind":"future-reset"}}');
+  const before=[...s.bytes];
+  const target=recoveryTarget(j,3);
+  assert.deepEqual(await j.restoreQuarantine(target,copy.archive,copy.sha256),{ok:true,effect:'stored',sha256:copy.sha256});
+  assert.deepEqual(await j.inspectQuarantine(target),{ok:true,archive:copy.archive,sha256:copy.sha256});
+  assert.deepEqual(await j.restoreQuarantine(target,copy.archive,copy.sha256),{ok:true,effect:'no-op',sha256:copy.sha256});
+  for(const [k,v] of before) assert.equal(s.getItem(k),v);
+  assert.equal(quarantined(s).length,1,'the archive is one storage value, not a newly active journal');
+  assert.deepEqual(j.load(),{available:false,reason:'unreadable'});
+  assert.deepEqual(j.diagnose(),{available:false,issue:'journal',key:j.scope+'e:future-reset'});
+  assert.deepEqual(j.dispatch({type:'reset-all'}),{saved:false,reason:'unreadable'});
+  const now=await j.exportRecovery();
+  assert(!now.archive.rows.some(([key])=>key.includes('quarantine')));
+});
+
+test('wrong target, changed byte, wrong bank and unknown schema/action with its own checksum are rejected before writing', async () => {
+  const { s, make } = scenario(), j=make(3);
+  toggle(j,'alpha');
+  const original=await j.exportRecovery();
+  const target=recoveryTarget(j,3);
+  assert.deepEqual(await j.restoreQuarantine({...target,scope:'other:'},original.archive,original.sha256),
+    {ok:false,reason:'invalid-target'});
+  assert.deepEqual(await j.restoreQuarantine({...target,versionKey:engine(2).versionKey},original.archive,original.sha256),
+    {ok:false,reason:'invalid-target'});
+  assert.deepEqual(await j.restoreQuarantine({...target,quarantineId:'../different'},original.archive,original.sha256),
+    {ok:false,reason:'invalid-target'});
+  const tampered=JSON.parse(JSON.stringify(original.archive));
+  tampered.rows[0][1]+=' ';
+  assert.deepEqual(await j.restoreQuarantine(target,tampered,original.sha256),{ok:false,reason:'digest-mismatch'});
+  const incompatible=createProgressJournal(s,engine(3,1,'b')); // same ref by mistake, different exact answer key
+  assert.deepEqual(await incompatible.restoreQuarantine(target,original.archive,original.sha256),
+    {ok:false,reason:'incompatible-copy'});
+  for (const change of [
+    {schema:2,id:'unknown',ordinal:9,action:{kind:'clear-module'}},
+    {schema:1,id:'unknown',ordinal:9,action:{kind:'clear-unknown'}},
+  ]) {
+    const forged={...original.archive,rows:[[j.scope+'e:unknown',JSON.stringify(change)]]};
+    assert.deepEqual(await j.restoreQuarantine(target,forged,digestArchive(forged)),{ok:false,reason:'incompatible-copy'});
+  }
+  const incomplete={...original.archive,diagnosis:{available:true},rows:[]};
+  assert.deepEqual(await j.restoreQuarantine(target,incomplete,original.sha256),{ok:false,reason:'digest-mismatch'});
+  assert.equal(quarantined(s).length,0);
+  assert.deepEqual(ids(j),['alpha']);
+});
+
+test('conflicting, partial and quota-denied quarantine writes preserve other bytes and source', async () => {
+  const { s, make } = scenario(), j=make(3);
+  toggle(j,'alpha');
+  const earlier=await j.exportRecovery();
+  toggle(j,'beta');
+  const later=await j.exportRecovery();
+  const target=recoveryTarget(j,3);
+  assert.equal((await j.restoreQuarantine(target,earlier.archive,earlier.sha256)).effect,'stored');
+  const before=[...s.bytes];
+  assert.deepEqual(await j.restoreQuarantine(target,later.archive,later.sha256),{ok:false,reason:'conflict'});
+  assert.deepEqual([...s.bytes],before);
+  s.setFail(true);
+  assert.deepEqual(await j.restoreQuarantine({...target,quarantineId:'quota'},later.archive,later.sha256),
+    {ok:false,reason:'write-unconfirmed'});
+  assert.deepEqual([...s.bytes],before);
+  s.setFail(false);
+  const partialPort={
+    get length() {return s.length;},
+    key:i=>s.key(i), getItem:k=>s.getItem(k),
+    setItem(k,v){s.setItem(k,v.slice(0,Math.floor(v.length/2)));},
+  };
+  const incomplete=createProgressJournal(partialPort,engine(3));
+  const broken={...target,quarantineId:'partial'};
+  assert.deepEqual(await incomplete.restoreQuarantine(broken,later.archive,later.sha256),{ok:false,reason:'write-unconfirmed'});
+  const after=[...s.bytes];
+  assert.deepEqual(await j.inspectQuarantine(broken),{ok:false,reason:'invalid-copy'});
+  assert.deepEqual(await j.restoreQuarantine(broken,later.archive,later.sha256),{ok:false,reason:'conflict'});
+  assert.deepEqual([...s.bytes],after);
+  for(const [k,v] of before) assert.equal(s.getItem(k),v);
+  assert.deepEqual(ids(j),['alpha','beta']);
+});
+
+test('concurrent change during source capture fails export with no partial artifact', async () => {
+  const {s, make}=scenario(), j=make(3);
+  toggle(j,'alpha');
+  const changing={
+    get length(){return s.length;}, key:i=>s.key(i),
+    getItem(k){const value=s.getItem(k);if(key===k)s.setItem(k,value+' ');return value;},
+    setItem(){throw Error('read-only');},
+  };
+  const key=[...s.bytes.keys()][0];
+  const fault=createProgressJournal(changing,engine(3));
+  assert.deepEqual(await fault.exportRecovery(),{ok:false,reason:'unstable-source'});
+  assert.equal(quarantined(s).length,0);
+});
+
+test('quarantine keys cannot be configured as active historical source codecs', async () => {
+  const {s,make}=scenario(), j=make(3);
+  toggle(j,'alpha');
+  const exported=await j.exportRecovery();
+  const target=recoveryTarget(j,3);
+  assert.equal((await j.restoreQuarantine(target,exported.archive,exported.sha256)).effect,'stored');
+  const prior=engine(1);
+  assert.throws(()=>createProgressJournal(s,engine(3),{legacy:[{engine:prior,codec:{
+    key:quarantined(s)[0][0],versionKey:prior.versionKey,
+    decode:()=>read(j),encode:()=> 'unused',
+  }}]}),/Historical snapshot belongs to another Academy module or revision/);
 });

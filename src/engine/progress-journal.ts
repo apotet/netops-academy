@@ -1,3 +1,4 @@
+import { createRecoveryTools, isRecoveryQuarantineKey, type JournalRecoveryDiagnosis } from './progress-recovery.ts';
 import { sameRef, type ContractRef } from '../contracts/index.ts';
 import { EMPTY_MODULE_SESSION, type ModuleAction, type ModuleEngine, type ModuleSession } from './module.ts';
 import { objectRecord, versionedCodec, type ModuleLoad, type ModuleSave, type ModuleStorageCodec, type StoragePort } from './storage.ts';
@@ -46,7 +47,7 @@ interface Origin {
   readonly needsImport: boolean;
 }
 
-type ReadingIssue = 'baseline' | 'legacy' | 'journal' | 'ambiguous-baseline' | 'storage';
+type ReadingIssue = Extract<JournalRecoveryDiagnosis, { available: false }>['issue'];
 export type JournalSave =
   | (Extract<ModuleSave, { saved: true }> & { readonly effect: 'recorded' | 'no-op' })
   | Extract<ModuleSave, { saved: false }>;
@@ -152,7 +153,7 @@ export function createProgressJournal(
   const legacy = (config.legacy ?? []).map(record => {
     const prior = record.engine, codec = record.codec ?? versionedCodec(prior), source = sourceOf(prior);
     if (prior.course.id !== engine.course.id || prior.module.id !== engine.module.id ||
-        prior.kind !== engine.kind || codec.versionKey !== prior.versionKey || codec.key.startsWith(scope) || !validSource(source)) {
+        prior.kind !== engine.kind || codec.versionKey !== prior.versionKey || (codec.key.startsWith(scope) || isRecoveryQuarantineKey(codec.key)) || !validSource(source)) {
       throw new Error('Historical snapshot belongs to another Academy module or revision');
     }
     return { prior, codec, source };
@@ -171,7 +172,7 @@ export function createProgressJournal(
     } catch { throw new ReadIssue('baseline', key); }
   }
 
-  function recoverSeed(rows: ReadonlyMap<string, string>): Origin {
+  function recoverSeed(rows: ReadonlyMap<string, string>, port: JournalPort): Origin {
     const bare = rows.get(seedKey);
     const previous = bare === undefined ? undefined : decodeSeed(bare, seedKey);
     const candidates: [string, Origin][] = [];
@@ -192,7 +193,7 @@ export function createProgressJournal(
     for (const { prior, codec, source } of legacy) {
       if (selected?.source && rank(source, selected.source) < 0) break;
       if (selected?.source?.versionKey === source.versionKey && !selected.needsImport) continue;
-      const old = storage.getItem(codec.key);
+      const old = port.getItem(codec.key);
       if (old === null) continue;
       let seed: Seed;
       try { seed = { schema: 1, evidence: snapshotActions(prior, codec.decode(old)) }; }
@@ -203,10 +204,10 @@ export function createProgressJournal(
     return selected ?? { seed: { schema: 1, evidence: [] }, needsImport: false };
   }
 
-  function scopedKeys(): string[] {
+  function scopedKeys(port: JournalPort): string[] {
     const keys = new Set<string>();
-    for (let i = 0, len = storage.length; i < len; i++) {
-      const key = storage.key(i);
+    for (let i = 0, len = port.length; i < len; i++) {
+      const key = port.key(i);
       if (key?.startsWith(scope)) keys.add(key);
     }
     return [...keys].sort();
@@ -259,15 +260,15 @@ export function createProgressJournal(
     return engine.normalize(value);
   }
 
-  function read() {
-    const keys = scopedKeys();
+  function read(port: JournalPort = storage) {
+    const keys = scopedKeys(port);
     const rows = new Map(keys.map(key => {
-      const raw = storage.getItem(key);
+      const raw = port.getItem(key);
       if (raw === null) throw new ReadIssue('storage', key);
       return [key, raw] as const;
     }));
-    const origin = recoverSeed(rows), list = events(rows);
-    const after = scopedKeys();
+    const origin = recoverSeed(rows, port), list = events(rows);
+    const after = scopedKeys(port);
     if (keys.length !== after.length || keys.some((key, i) => key !== after[i])) throw new ReadIssue('storage');
     return { origin, list, rows, session: project(origin.seed.evidence, list) };
   }
@@ -278,13 +279,15 @@ export function createProgressJournal(
   }
 
   /** Read-only diagnosis: distinguish a broken snapshot from storage denial without returning its value. */
-  function diagnose(): { available: true } | { available: false; issue: ReadingIssue; key?: string } {
-    try { read(); return { available: true }; }
+  function diagnoseStorage(port: JournalPort): JournalRecoveryDiagnosis {
+    try { read(port); return { available: true }; }
     catch (err) {
       return err instanceof ReadIssue ? { available: false, issue: err.issue, ...(err.key && { key: err.key }) } :
         { available: false, issue: 'storage' };
     }
   }
+
+  function diagnose(): JournalRecoveryDiagnosis { return diagnoseStorage(storage); }
 
   function history(): Readonly<{ available: true; events: readonly TrailEvent[]; baseline: readonly TrailAction[] }> |
                       Readonly<{ available: false }> {
@@ -369,5 +372,28 @@ export function createProgressJournal(
     } catch { return writeFailure(); }
   }
 
-  return { scope, load, diagnose, history, migrate, dispatch };
+  const recovery = createRecoveryTools(storage, {
+    scope,
+    versionKey: engine.versionKey,
+    // Bind exact assessment options and admission rules, including when a caller
+    // mistakenly reused an assessment revision after altering the bank.
+    bindingData: JSON.stringify([
+      scope, engine.versionKey, engine.assessment ?? null, engine.practice ?? null,
+      [...engine.questions].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+      compatibility, legacy.map(({ codec }) => [codec.key, codec.versionKey]),
+    ]),
+    legacyKeys: legacy.map(({ codec }) => codec.key),
+    diagnoseRows(rows) {
+      const values = new Map(rows);
+      const frozen: JournalPort = {
+        length: rows.length,
+        key: i => rows[i]?.[0] ?? null,
+        getItem: key => values.get(key) ?? null,
+        setItem: () => { throw new Error('Recovery preflight is read-only'); },
+      };
+      return diagnoseStorage(frozen);
+    },
+  });
+
+  return { scope, load, diagnose, history, migrate, dispatch, ...recovery };
 }
