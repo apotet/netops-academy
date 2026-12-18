@@ -15,7 +15,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EMPTY_CATALOG } from '../contracts/index.ts';
+import { ReleaseMapSlot } from '../release-surfaces';
 import {
   ACADEMY_NODES,
   ACADEMY_TIERS,
@@ -24,7 +24,6 @@ import {
   type AcademyNode,
   type CareerRolePath,
 } from '../topology';
-import type { HonestMasteryStage } from '../demo/ipDemoModule';
 import { MapGraph, type CompanionLens, type MapMode } from './MapGraph';
 
 const NODES_BY_ID = new Map(ACADEMY_NODES.map((item) => [item.id, item]));
@@ -50,7 +49,6 @@ export interface MapWorkspaceProps {
   dark: boolean;
   selectedNodeId: string;
   selectedRoleId: string | null;
-  demoIpStage: HonestMasteryStage;
   onSelectNode: (id: string) => void;
   onSelectRole: (id: string | null) => void;
   onOpenDemoTextbook: () => void;
@@ -63,7 +61,6 @@ export function MapWorkspace({
   dark,
   selectedNodeId,
   selectedRoleId,
-  demoIpStage,
   onSelectNode,
   onSelectRole,
   onOpenDemoTextbook,
@@ -158,8 +155,6 @@ export function MapWorkspace({
   };
 
   const renderNodeInspector = (target: AcademyNode) => {
-    const isDemoTopic = target.id === 'ip-addressing';
-    const publishedCourse = EMPTY_CATALOG.courses.find((c) => c.directionId === target.id);
 
     return (
       <div className="inspector-body">
@@ -249,54 +244,7 @@ export function MapWorkspace({
           </div>
         )}
 
-        {/* Modular Contract Connection Slot */}
-        <div className="contract-slot">
-          <div className="contract-slot-head">
-            <span className="mono-meta">Модульный слот каталога · directionId: {target.id}</span>
-            <strong>
-              {publishedCourse
-                ? `Опубликованный курс: ${publishedCourse.title}`
-                : 'Опубликованный курс пока не подключён'}
-            </strong>
-          </div>
-
-          {isDemoTopic ? (
-            <>
-              <p>
-                Каталог этапа 1 пуст (контент старого NetOps не копируется массово). Для этой
-                темы подготовлен изолированный <strong>демонстрационный образец</strong> полного
-                учебного цикла. Текущий статус в сессии: <strong>{demoIpStage}</strong>.
-              </p>
-              <div className="slot-actions">
-                <button type="button" className="btn-primary btn-sm" onClick={onOpenDemoTextbook}>
-                  <BookOpen size={15} aria-hidden="true" />
-                  <span>Демо-учебник NET-05</span>
-                </button>
-                <button type="button" className="btn-secondary btn-sm" onClick={onOpenDemoPractice}>
-                  <Terminal size={15} aria-hidden="true" />
-                  <span>Демо-стенд</span>
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p>
-                Точка подключения готова к выборочной миграции одной темы: сюда отдельно
-                подключаются согласованные <code>LessonRef[]</code>, сценарий <code>Practice</code>{' '}
-                и контрольный <code>Assessment</code>.
-              </p>
-              <div className="slot-actions">
-                <button type="button" className="btn-quiet btn-sm" onClick={onOpenDemoTextbook}>
-                  <span>Посмотреть образец формата на NET-05</span>
-                  <ArrowRight size={14} aria-hidden="true" />
-                </button>
-                <button type="button" className="btn-quiet btn-sm" onClick={onOpenProgress}>
-                  <span>Реестр слотов</span>
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+        <ReleaseMapSlot direction={target} onOpenTextbook={onOpenDemoTextbook} onOpenPractice={onOpenDemoPractice} />
       </div>
     );
   };
@@ -643,7 +591,7 @@ export function MapWorkspace({
                   supporting={supporting}
                   isDark={dark}
                   zoom={zoom}
-                  demoIpStage={demoIpStage}
+
                   onNode={(id) => handleChooseNode(id)}
                   onRole={(id) => handleChooseRole(id)}
                 />
