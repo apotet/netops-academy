@@ -18,3 +18,16 @@ for (const url of generatedAssets) {
   if (!path.startsWith(root + sep) || !existsSync(path)) throw new Error(`Pages smoke: missing asset: ${url}`);
 }
 console.log('Pages smoke: entry and generated assets resolve under /netops-academy/');
+
+for (const path of ['assets/practice-studio.js','assets/practice-studio.css','net-05/index.html',
+  'net-05/vlsm.html','net-05/special-ipv4.html','net-05/ipv6.html']) {
+  if (!existsSync(resolve(root,path))) throw new Error('Academy release: missing ' + path);
+}
+for (const path of ['vm-labs','automation-labs','telemetry-pilot']) {
+  if (existsSync(resolve(root,path))) throw new Error('Standalone practicum is not in this release: ' + path);
+}
+for (const path of ['assets/practice-studio.js','net-05/index.html','net-05/special-ipv4.html','net-05/ipv6.html']) {
+  const value = readFileSync(resolve(root,path),'utf8');
+  if (value.includes('/netops-academy-mirror/')) throw new Error('Mirror path in production: ' + path);
+}
+console.log('PASS: NET-05 and Studio present; separate practicums absent; no mirror paths in release entries');

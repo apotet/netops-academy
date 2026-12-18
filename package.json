@@ -11,7 +11,9 @@
     "check": "tsc --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/*.test.mjs",
     "build": "vite build && node scripts/check-pages.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "prebuild": "node scripts/academy/prepare.mjs",
+    "predev": "node scripts/academy/prepare.mjs"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^5.3.0",

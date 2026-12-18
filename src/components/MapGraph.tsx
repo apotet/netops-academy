@@ -1,3 +1,4 @@
+import {getDirectionCatalogData} from '../textbook-catalog.js';
 import type { KeyboardEvent } from 'react';
 import {
   ACADEMY_EDGES,
@@ -7,7 +8,6 @@ import {
   type AcademyNode,
   type CareerRolePath,
 } from '../topology';
-import type { HonestMasteryStage } from '../demo/ipDemoModule';
 
 export type MapMode = 'core' | 'evolution' | 'panorama';
 export type CompanionLens = 'none' | 'security' | 'diagnostics';
@@ -40,7 +40,6 @@ export interface MapGraphProps {
   supporting: boolean;
   isDark: boolean;
   zoom: number | null;
-  demoIpStage: HonestMasteryStage;
   onNode: (id: string) => void;
   onRole: (id: string) => void;
 }
@@ -53,7 +52,6 @@ export function MapGraph({
   supporting,
   isDark,
   zoom,
-  demoIpStage,
   onNode,
   onRole,
 }: MapGraphProps) {
@@ -240,14 +238,16 @@ export function MapGraph({
                   ? 'var(--text-muted)'
                   : 'var(--border)';
 
-          const isDemoNode = item.id === 'ip-addressing';
+          const entry = getDirectionCatalogData(item.id);
+          const status = entry?.paragraphs?.some(p => p.status === 'ready') ? 'Готово' : entry?.practiceLinks?.length ? 'Практика' : '';
+          const isDemoNode = Boolean(status);
           const subline =
             lens === 'security'
               ? item.securityNote
               : lens === 'diagnostics'
                 ? item.diagnosticsNote
                 : isDemoNode
-                  ? `Демо-образец · ${demoIpStage}`
+                  ? status
                   : item.difficulty;
 
           const subColor =
